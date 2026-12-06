@@ -116,7 +116,12 @@ def validate_structure(info: dict) -> None:
     if not isinstance(firmware, dict):
         raise BuildInfoError("identity has no 'firmware' object")
     for key in ("repository", "ref"):
-        if not isinstance(firmware.get(key), str) or not firmware[key]:
+        value = firmware.get(key)
+        if not isinstance(value, str) or not value:
+            # A local source whose checkout has no origin reports no
+            # repository: unknown provenance is allowed and travels as null.
+            if key == "repository" and value is None and firmware.get("source") == "local":
+                continue
             raise BuildInfoError(f"identity has no usable 'firmware.{key}'")
     if not _is_full_git_sha(firmware.get("commit")):
         raise BuildInfoError("identity has no usable 'firmware.commit' (40-hex)")
