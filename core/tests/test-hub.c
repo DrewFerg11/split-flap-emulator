@@ -54,6 +54,30 @@ static int wait_for_generations(sfemu_hub *hub, uint64_t generations, int timeou
   }
 }
 
+/* Wait until the queue holds `count` events, bounded: a module that dies
+ * before its EVENT lands makes this fail with the hub's state in the trace
+ * instead of hanging the test run. */
+static int wait_for_events(sfemu_hub *hub, size_t count, int timeout_ms, trace_t *trace) {
+  int waited = 0;
+  while (sfemu_equeue_count(&hub->events) < count) {
+    if (waited >= timeout_ms) {
+      trace_append(trace, "timeout: %zu of %zu events queued\n", sfemu_equeue_count(&hub->events),
+                   count);
+      for (size_t i = 0; i < hub->count; i++) {
+        trace_append(trace, "  client %zu alive=%d generations=%llu\n", i, hub->clients[i].alive,
+                     (unsigned long long)hub->clients[i].generations);
+      }
+      return -1;
+    }
+    if (sfemu_hub_service(hub, 5) < 0) {
+      return -1;
+    }
+    sfemu_hub_reap(hub);
+    waited += 5;
+  }
+  return 0;
+}
+
 static void record_events(sfemu_hub *hub, trace_t *trace) {
   sfemu_event event;
   while (sfemu_hub_pop_event(hub, &event) == 0) {
@@ -92,11 +116,10 @@ static int run_scenario(trace_t *trace) {
     sfemu_hub_free(&hub);
     return -1;
   }
-  while (sfemu_equeue_count(&hub.events) < CLIENT_COUNT * 1) {
-    if (sfemu_hub_service(&hub, 5) < 0) {
-      sfemu_hub_free(&hub);
-      return -1;
-    }
+  if (wait_for_events(&hub, CLIENT_COUNT * 1, 5000, trace) != 0) {
+    sfemu_hub_shutdown(&hub, 1000);
+    sfemu_hub_free(&hub);
+    return -1;
   }
 
   /* The hub clock follows its grants: at least the granted local time. */
@@ -113,11 +136,10 @@ static int run_scenario(trace_t *trace) {
     sfemu_hub_free(&hub);
     return -1;
   }
-  while (sfemu_equeue_count(&hub.events) < CLIENT_COUNT * 2) {
-    if (sfemu_hub_service(&hub, 5) < 0) {
-      sfemu_hub_free(&hub);
-      return -1;
-    }
+  if (wait_for_events(&hub, CLIENT_COUNT * 2, 5000, trace) != 0) {
+    sfemu_hub_shutdown(&hub, 1000);
+    sfemu_hub_free(&hub);
+    return -1;
   }
   vclock_advance_to(&clock, 2000);
 
@@ -136,8 +158,12 @@ static void test_scenario_is_identical_across_runs(void) {
   trace_t first = {{0}, 0};
   trace_t second = {{0}, 0};
 
-  TEST_CHECK(run_scenario(&first) == 0);
-  TEST_CHECK(run_scenario(&second) == 0);
+  if (!TEST_CHECK(run_scenario(&first) == 0)) {
+    TEST_MSG("first run trace:\n%s", first.text);
+  }
+  if (!TEST_CHECK(run_scenario(&second) == 0)) {
+    TEST_MSG("second run trace:\n%s", second.text);
+  }
 
   /* Same script, same hub, same result, both times. */
   TEST_CHECK(first.len == second.len);
@@ -185,6 +211,29 @@ static void test_event_queue_orders_by_time_then_submission(void) {
   sfemu_equeue_free(&queue);
 }
 
+static void test_event_queue_orders_equal_times_by_source(void) {
+  sfemu_event_queue queue;
+  sfemu_equeue_init(&queue);
+
+  /* Pushed in the opposite order to their sources, as if frames from a later
+   * client arrived first: the order must not follow arrival. */
+  TEST_CHECK(sfemu_equeue_push_from(&queue, 10, 2, 1, (const uint8_t *)"c", 1) == 0);
+  TEST_CHECK(sfemu_equeue_push_from(&queue, 10, 0, 1, (const uint8_t *)"a", 1) == 0);
+  TEST_CHECK(sfemu_equeue_push_from(&queue, 10, 1, 1, (const uint8_t *)"b", 1) == 0);
+  TEST_CHECK(sfemu_equeue_push_from(&queue, 10, 1, 1, (const uint8_t *)"B", 1) == 0);
+
+  const char *expected = "abBc";
+  for (size_t i = 0; i < 4; i++) {
+    sfemu_event event;
+    TEST_CHECK(sfemu_equeue_pop(&queue, &event) == 0);
+    TEST_CHECK(event.payload[0] == (uint8_t)expected[i]);
+    free(event.payload);
+  }
+
+  sfemu_equeue_free(&queue);
+}
+
 TEST_LIST = {{"scenario identical across runs", test_scenario_is_identical_across_runs},
+             {"event queue equal times by source", test_event_queue_orders_equal_times_by_source},
              {"event queue time then submission", test_event_queue_orders_by_time_then_submission},
              {NULL, NULL}};

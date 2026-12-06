@@ -23,6 +23,9 @@
 #define SFEMU_MAX_DISPATCH_PER_ROUND 8
 /* Slice, in milliseconds, for bounded waits. */
 #define SFEMU_WAIT_SLICE_MS 5
+/* How long a SIGKILLed client may take to be reaped before the hub gives up
+ * waiting for it. */
+#define SFEMU_KILL_REAP_MS 1000
 
 static void msleep(int milliseconds) {
   struct timespec ts = {milliseconds / 1000, (long)(milliseconds % 1000) * 1000000L};
@@ -56,11 +59,30 @@ static void client_close_socket(sfemu_hub_client *client) {
   }
 }
 
+/* Kill a client process and wait, boundedly, for the kernel to hand it back:
+ * a killed child nobody waits for lingers as a zombie. */
+static void client_kill_and_reap(sfemu_hub_client *client) {
+  if (client->pid <= 0) {
+    return;
+  }
+  kill(client->pid, SIGKILL);
+  for (int waited = 0; waited <= SFEMU_KILL_REAP_MS; waited += SFEMU_WAIT_SLICE_MS) {
+    int status = 0;
+    pid_t result = waitpid(client->pid, &status, WNOHANG);
+    if (result == client->pid || (result < 0 && errno == ECHILD)) {
+      break;
+    }
+    msleep(SFEMU_WAIT_SLICE_MS);
+  }
+  client->pid = 0;
+  client->alive = 0;
+}
+
 void sfemu_hub_free(sfemu_hub *hub) {
   for (size_t i = 0; i < hub->count; i++) {
     sfemu_hub_client *client = &hub->clients[i];
-    if (client->alive && client->pid > 0) {
-      kill(client->pid, SIGKILL);
+    if (client->alive) {
+      client_kill_and_reap(client);
     }
     client_close_socket(client);
     client_free_argv(client);
@@ -230,7 +252,11 @@ static int client_dispatch_frame(sfemu_hub *hub, sfemu_hub_client *client) {
     vclock_client_t view = {client->boot};
     vclock_time_t global_at = vclock_client_target_global(&view, time_ns);
     uint8_t *payload = client->inbuf + SFEMU_PROTOCOL_HEADER_SIZE;
-    if (sfemu_equeue_push(&hub->events, global_at, type, payload, size) != 0) {
+    /* The client index is the event's source: equal-time events from
+     * different clients then order by index, whatever order their frames
+     * arrived in. */
+    uint32_t source = (uint32_t)(client - hub->clients);
+    if (sfemu_equeue_push_from(&hub->events, global_at, source, type, payload, size) != 0) {
       return -1;
     }
   }
@@ -306,9 +332,9 @@ int sfemu_hub_service(sfemu_hub *hub, int timeout_ms) {
     return errno == EINTR ? 0 : -1;
   }
 
-  /* Dispatch in client index order: under the lockstep protocol each grant
-   * leaves at most one report outstanding, so index order is the one
-   * deterministic arrival order. */
+  /* Dispatch in client index order. Determinism of the event order does not
+   * depend on this (equal-time events order by source index in the queue);
+   * it only keeps one round's handling stable. */
   int handled = 0;
   for (size_t i = 0; i < hub->count; i++) {
     if (hub->clients[i].socket < 0) {
@@ -375,6 +401,15 @@ int sfemu_hub_reset_client(sfemu_hub *hub, size_t index, int timeout_ms) {
   return client->generations != generations_before ? 0 : -1;
 }
 
+static int any_socket_open(const sfemu_hub *hub) {
+  for (size_t i = 0; i < hub->count; i++) {
+    if (hub->clients[i].socket >= 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int sfemu_hub_shutdown(sfemu_hub *hub, int timeout_ms) {
   sfemu_hub_deliver_shutdown(hub);
 
@@ -390,15 +425,20 @@ int sfemu_hub_shutdown(sfemu_hub *hub, int timeout_ms) {
     if (alive == 0) {
       return 0;
     }
-    msleep(SFEMU_WAIT_SLICE_MS);
+    /* Service the sockets during the grace window so a client's last frames
+     * are framed, not discarded; with no socket left to watch, just wait. */
+    int serviced = sfemu_hub_service(hub, SFEMU_WAIT_SLICE_MS);
+    if (serviced < 0 || !any_socket_open(hub)) {
+      msleep(SFEMU_WAIT_SLICE_MS);
+    }
     waited += SFEMU_WAIT_SLICE_MS;
   }
 
+  /* Stragglers: kill them and reap, so none is left as a zombie. */
   for (size_t i = 0; i < hub->count; i++) {
     sfemu_hub_client *client = &hub->clients[i];
     if (client->alive && client->pid > 0) {
-      kill(client->pid, SIGKILL);
-      client->alive = 0;
+      client_kill_and_reap(client);
       client_close_socket(client);
     }
   }

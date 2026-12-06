@@ -1,12 +1,14 @@
 /* Deterministic timestamped event queue.
  *
  * The hub owns the single ordered sequence of things that happen to the
- * model: bus bytes, pin edges, model ticks. Ordering is by timestamp, and
- * events sharing a timestamp come out in submission order - a stable, total
- * order, which is what makes two runs of one scenario produce one outcome.
+ * model: bus bytes, pin edges, model ticks. Ordering is by timestamp, then by
+ * source (the stable index of whatever produced the event), then by
+ * submission order - a total order that does not depend on the order in which
+ * different sources' messages happened to arrive, which is what makes two
+ * runs of one scenario produce one outcome.
  * (Architecture decision record 0001, sections 1 and 2.)
  *
- * The queue is a binary min-heap over (timestamp, sequence) keyed records;
+ * The queue is a binary min-heap over (timestamp, source, sequence) keys;
  * copies of payloads are owned by the queue, and pop hands the record out.
  */
 
@@ -22,7 +24,9 @@
 typedef struct sfemu_event {
   /* Virtual time (global) the event happens at. */
   vclock_time_t at;
-  /* Submission sequence; the tiebreaker for equal timestamps. */
+  /* Producer index; the first tiebreaker for equal timestamps. */
+  uint32_t source;
+  /* Submission sequence; the last tiebreaker, ordering one source's events. */
   uint64_t sequence;
   /* Type tag; hub and models assign small constants. */
   uint32_t type;
@@ -52,7 +56,12 @@ size_t sfemu_equeue_count(const sfemu_event_queue *queue);
 int sfemu_equeue_push(sfemu_event_queue *queue, vclock_time_t at, uint32_t type,
                       const uint8_t *payload, uint32_t size);
 
-/* Pop the earliest event (timestamp, then submission order). Returns 0 and
+/* As sfemu_equeue_push, for an event produced by `source` (a stable index,
+ * for example the hub's client index). sfemu_equeue_push uses source 0. */
+int sfemu_equeue_push_from(sfemu_event_queue *queue, vclock_time_t at, uint32_t source,
+                           uint32_t type, const uint8_t *payload, uint32_t size);
+
+/* Pop the earliest event (timestamp, then source, then submission order). Returns 0 and
  * fills *out (ownership of the payload moves to the caller, which frees it)
  * when an event was waiting, and -1 when the queue was empty. */
 int sfemu_equeue_pop(sfemu_event_queue *queue, sfemu_event *out);

@@ -32,6 +32,9 @@ static int event_precedes(const sfemu_event *a, const sfemu_event *b) {
   if (a->at != b->at) {
     return a->at < b->at;
   }
+  if (a->source != b->source) {
+    return a->source < b->source;
+  }
   return a->sequence < b->sequence;
 }
 
@@ -72,6 +75,11 @@ static void heap_sift_down(sfemu_event *items, size_t count, size_t index) {
 
 int sfemu_equeue_push(sfemu_event_queue *queue, vclock_time_t at, uint32_t type,
                       const uint8_t *payload, uint32_t size) {
+  return sfemu_equeue_push_from(queue, at, 0, type, payload, size);
+}
+
+int sfemu_equeue_push_from(sfemu_event_queue *queue, vclock_time_t at, uint32_t source,
+                           uint32_t type, const uint8_t *payload, uint32_t size) {
   if (queue->count == queue->capacity) {
     size_t capacity = queue->capacity ? queue->capacity * 2 : 16;
     sfemu_event *items = realloc(queue->items, capacity * sizeof(*items));
@@ -93,6 +101,7 @@ int sfemu_equeue_push(sfemu_event_queue *queue, vclock_time_t at, uint32_t type,
 
   sfemu_event *slot = &queue->items[queue->count];
   slot->at = at;
+  slot->source = source;
   slot->sequence = queue->next_sequence++;
   slot->type = type;
   slot->size = size;
