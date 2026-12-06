@@ -79,14 +79,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="pin file for the derivation (default: <repo-root>/firmware.json)",
     )
-    validate.add_argument(
+    source = validate.add_mutually_exclusive_group()
+    source.add_argument(
         "--cache-dir",
         type=Path,
         default=None,
         metavar="PATH",
         help="derive identity from this fetch cache (offline when warm)",
     )
-    validate.add_argument(
+    source.add_argument(
         "--local",
         type=Path,
         metavar="PATH",
@@ -176,6 +177,12 @@ def _build_info_validate(args: argparse.Namespace) -> int:
     """
     recorded = buildinfo.load(args.path)
     actual = _derive_identity(args)
+
+    # Say so for every build input that was not compared, so silence never
+    # reads as a pass.
+    for key, flag in (("defines", "--define"), ("compiler", "--compiler")):
+        if key not in actual["build"]:
+            print(f"sfemu build-info: note: build.{key} not checked (pass {flag})", file=sys.stderr)
 
     differences = buildinfo.diff(actual, recorded)
     if differences:

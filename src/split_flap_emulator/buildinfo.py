@@ -57,7 +57,8 @@ def digest_tree(root: Path) -> str:
     """Content digest over every regular file below ``root``.
 
     Deterministic and independent of operating system specifics: records are
-    visited in sorted order of their posix-style relative path, and each
+    visited in plain string order of their posix-style relative path (not the
+    order of ``Path`` objects, which is case-insensitive on Windows), and each
     record feeds the relative path, a NUL separator, the decimal byte length of
     the content, a second NUL, and the file bytes. The length makes every
     record self-delimiting: without it a file whose bytes happen to spell out
@@ -72,6 +73,7 @@ def digest_tree(root: Path) -> str:
             if entry.is_file():
                 relative = entry.relative_to(root).as_posix()
                 records.append((relative, entry.read_bytes()))
+    records.sort(key=lambda record: record[0])
     for relative, content in records:
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
@@ -100,6 +102,8 @@ def load(path: Path) -> dict:
         info = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise BuildInfoError(f"build identity file not found: {path}") from exc
+    except UnicodeDecodeError as exc:
+        raise BuildInfoError(f"build identity file is not valid UTF-8 text: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise BuildInfoError(f"build identity file is not valid JSON: {exc}") from exc
     validate_structure(info)
@@ -262,8 +266,28 @@ def build_identity(
     }
 
 
+def _c_string(value: object) -> str:
+    """Render ``value`` as a C string literal.
+
+    The header contract is printable ASCII only. Within that range JSON string
+    escaping only ever escapes the double quote and the backslash, which is
+    valid C, so the embedded text equals the recorded text. Anything else
+    would need escapes C does not share with JSON, so it is rejected rather
+    than silently diverging from build-info.json.
+    """
+    text = str(value)
+    if not all(" " <= char <= "~" for char in text):
+        raise BuildInfoError(
+            f"value {text!r} cannot be embedded in the C header: only printable ASCII is allowed"
+        )
+    return json.dumps(text)
+
+
 def to_c_header(info: dict) -> str:
-    """Render the identity as a C header for native builds to embed."""
+    """Render the identity as a C header for native builds to embed.
+
+    String fields must be printable ASCII (see ``_c_string``).
+    """
     firmware = info["firmware"]
     build = info["build"]
     defines = build["defines"]
@@ -275,19 +299,19 @@ def to_c_header(info: dict) -> str:
         " */",
         "#pragma once",
         f"#define SFEMU_BUILD_SCHEMA_VERSION {info['schema']}",
-        f"#define SFEMU_EMULATOR_NAME {json.dumps(info['emulator']['name'])}",
-        f"#define SFEMU_EMULATOR_VERSION {json.dumps(info['emulator']['version'])}",
-        f"#define SFEMU_FIRMWARE_SOURCE {json.dumps(str(firmware.get('source')))}",
-        f"#define SFEMU_FIRMWARE_REPOSITORY {json.dumps(str(firmware.get('repository')))}",
-        f"#define SFEMU_FIRMWARE_REF {json.dumps(str(firmware.get('ref')))}",
-        f"#define SFEMU_FIRMWARE_COMMIT {json.dumps(str(firmware.get('commit')))}",
+        f"#define SFEMU_EMULATOR_NAME {_c_string(info['emulator']['name'])}",
+        f"#define SFEMU_EMULATOR_VERSION {_c_string(info['emulator']['version'])}",
+        f"#define SFEMU_FIRMWARE_SOURCE {_c_string(str(firmware.get('source')))}",
+        f"#define SFEMU_FIRMWARE_REPOSITORY {_c_string(str(firmware.get('repository')))}",
+        f"#define SFEMU_FIRMWARE_REF {_c_string(str(firmware.get('ref')))}",
+        f"#define SFEMU_FIRMWARE_COMMIT {_c_string(str(firmware.get('commit')))}",
         f"#define SFEMU_FIRMWARE_DIRTY {'1' if firmware.get('dirty') else '0'}",
         "#define SFEMU_BUILD_DEFINES "
-        + json.dumps(",".join(f"{key}={value}" for key, value in defines.items())),
-        f"#define SFEMU_BUILD_COMPILER {json.dumps(build['compiler'])}",
-        f"#define SFEMU_DIGEST_ALGORITHM {json.dumps(digest_name)}",
-        f"#define SFEMU_DIGEST_SHIMS {json.dumps(str(info['digests']['shims']))}",
-        f"#define SFEMU_DIGEST_CORE {json.dumps(str(info['digests']['core']))}",
+        + _c_string(",".join(f"{key}={value}" for key, value in defines.items())),
+        f"#define SFEMU_BUILD_COMPILER {_c_string(build['compiler'])}",
+        f"#define SFEMU_DIGEST_ALGORITHM {_c_string(digest_name)}",
+        f"#define SFEMU_DIGEST_SHIMS {_c_string(str(info['digests']['shims']))}",
+        f"#define SFEMU_DIGEST_CORE {_c_string(str(info['digests']['core']))}",
     ]
     return "\n".join(lines) + "\n"
 

@@ -457,3 +457,85 @@ def test_cli_validate_reports_bad_fetch_output(tmp_path: Path, capsys) -> None:
 def test_cli_usage_error_has_its_own_exit_status(capsys) -> None:
     assert cli.main(["build-info", "validate", "--no-such-flag"]) == 64
     assert "usage" in capsys.readouterr().err.lower()
+
+
+def test_digest_order_is_plain_string_order(tmp_path: Path) -> None:
+    """Upper case sorts before lower case on every OS (Path order does not)."""
+    (tmp_path / "a.txt").write_bytes(b"lower")
+    (tmp_path / "B.txt").write_bytes(b"upper")
+
+    expected = hashlib.sha256()
+    for name, content in (("B.txt", b"upper"), ("a.txt", b"lower")):
+        expected.update(name.encode() + b"\0" + str(len(content)).encode() + b"\0" + content)
+
+    assert buildinfo.digest_tree(tmp_path) == expected.hexdigest()
+
+
+def test_binary_identity_file_is_an_unusable_file(tmp_path: Path, capsys) -> None:
+    path = tmp_path / "info.json"
+    path.write_bytes(b"\xff\xfe\x00not text")
+
+    assert cli.main(["build-info", "show", str(path)]) == 2
+    assert "not valid UTF-8" in capsys.readouterr().err
+
+
+def test_cli_rejects_local_with_cache_dir(tmp_path: Path) -> None:
+    argv = ["build-info", "validate", "--local", str(tmp_path), "--cache-dir", str(tmp_path)]
+    assert cli.main(argv) == 64
+
+
+def test_cli_validate_notes_unchecked_build_inputs(tmp_path: Path, capsys) -> None:
+    root, fixture, info_path, _ = prepared_identity(tmp_path)
+
+    assert cli.main(validate_args(info_path, root, fixture)) == 0
+    err = capsys.readouterr().err
+    assert "build.defines not checked" in err
+    assert "build.compiler not checked" in err
+
+    argv = [*validate_args(info_path, root, fixture), "--compiler", "gcc test 9.9"]
+    assert cli.main(argv) == 0
+    err = capsys.readouterr().err
+    assert "build.defines not checked" in err
+    assert "build.compiler not checked" not in err
+
+
+def test_c_header_rejects_non_ascii_values(tmp_path: Path) -> None:
+    _, _, _, info = prepared_identity(tmp_path)
+    info["build"]["compiler"] = "gcc café"
+
+    try:
+        buildinfo.to_c_header(info)
+    except buildinfo.BuildInfoError as exc:
+        assert "printable ASCII" in str(exc)
+    else:
+        raise AssertionError("non-ASCII header value should be rejected")
+
+
+def test_generator_rejects_non_ascii_before_writing(tmp_path: Path) -> None:
+    root = make_repo_root(tmp_path / "root")
+    fetch = write_fetch_json(tmp_path / "fetch.json", ref="café")
+    out = tmp_path / "info.json"
+    header = tmp_path / "h.h"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(GENERATOR),
+            "--fetch",
+            str(fetch),
+            "--repo-root",
+            str(root),
+            "--compiler",
+            "gcc",
+            "--out",
+            str(out),
+            "--header",
+            str(header),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert proc.returncode == 2
+    assert "printable ASCII" in proc.stderr
+    assert not out.exists() and not header.exists()

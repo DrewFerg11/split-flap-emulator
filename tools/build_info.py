@@ -122,6 +122,14 @@ def main(argv: list[str] | None = None) -> int:
         core_root=core_root,
     )
 
+    # Render the header first: a value the C header cannot carry fails before
+    # anything is written, not after a half-finished output.
+    try:
+        header_text = buildinfo.to_c_header(info) if args.header is not None else None
+    except buildinfo.BuildInfoError as exc:
+        print(f"build_info: {exc}", file=sys.stderr)
+        return 2
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
         json.dumps(info, indent=2) + "\n",
@@ -133,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.header is not None:
         args.header.parent.mkdir(parents=True, exist_ok=True)
         args.header.write_text(
-            buildinfo.to_c_header(info),
+            header_text,
             encoding="utf-8",
             newline="\n",
         )
