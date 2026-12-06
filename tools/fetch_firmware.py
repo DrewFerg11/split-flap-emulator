@@ -110,11 +110,18 @@ def load_pin(pin_file: Path) -> dict:
     return {"repository": data["repository"], "ref": data["ref"], "commit": commit}
 
 
-def cache_holds_commit(cache_git_dir: Path, commit: str) -> bool:
-    """True when the object database already contains the commit."""
+def cache_holds_commit(cache: Path, commit: str) -> bool:
+    """True when the repository at cache holds the commit.
+
+    git runs with the cache directory as its working directory: git resolves
+    the .git file itself, which also covers linked-worktree layouts where
+    cache/.git is a regular file pointing at the real store. Running with the
+    .git path itself would crash with NotADirectoryError on exactly those
+    layouts.
+    """
     proc = subprocess.run(
         ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
-        cwd=cache_git_dir,
+        cwd=cache,
         capture_output=True,
         text=True,
     )
@@ -192,7 +199,7 @@ def resolve_pinned(pin: dict, cache: Path) -> dict:
     # Offline gate: a cached pin verifies without any remote contact. The
     # pin's ref and repository are enforced only on the fresh-fetch path
     # below; the cache path's guarantee is the commit object itself.
-    if (cache / ".git").exists() and cache_holds_commit(cache / ".git", commit):
+    if (cache / ".git").exists() and cache_holds_commit(cache, commit):
         # Offline path: the cached commit verifies without any remote contact.
         checkout_and_verify(cache, commit)
         assert_clean_worktree(cache, commit)
@@ -208,14 +215,14 @@ def resolve_pinned(pin: dict, cache: Path) -> dict:
     ensure_cache_repo(cache, pin["repository"])
     try:
         # Fetching the exact sha keeps the shallow clone at one commit.
-        run_git(["fetch", "--depth", "1", "origin", commit], cwd=cache)
+        run_git(["fetch", "--depth", "1", "--", "origin", commit], cwd=cache)
     except GitError:
         # Fall back to the ref, shallow first, then full for an older pin,
         # since a shallow ref fetch only carries the branch tip.
-        run_git(["fetch", "--depth", "1", "origin", pin["ref"]], cwd=cache)
-        if not cache_holds_commit(cache / ".git", commit):
-            run_git(["fetch", "origin", pin["ref"]], cwd=cache)
-    if not cache_holds_commit(cache / ".git", commit):
+        run_git(["fetch", "--depth", "1", "--", "origin", pin["ref"]], cwd=cache)
+        if not cache_holds_commit(cache, commit):
+            run_git(["fetch", "--", "origin", pin["ref"]], cwd=cache)
+    if not cache_holds_commit(cache, commit):
         raise FetchError(
             f"pinned commit {commit} is not reachable at ref '{pin['ref']}' "
             f"of {pin['repository']}; the pin is older than the fetched tip "
