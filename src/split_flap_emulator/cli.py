@@ -141,6 +141,10 @@ def _derive_identity(args: argparse.Namespace) -> dict:
         raise buildinfo.DerivationError(f"fetch script output is not valid JSON: {exc}") from exc
     if not isinstance(firmware, dict):
         raise buildinfo.DerivationError("fetch script output is not a JSON object")
+    try:
+        buildinfo.validate_firmware(firmware)
+    except buildinfo.BuildInfoError as exc:
+        raise buildinfo.DerivationError(f"fetch script reported an invalid record: {exc}") from exc
 
     # Defines and compiler come from the build invocation, so they are part of
     # the derived identity only when the caller supplies them.

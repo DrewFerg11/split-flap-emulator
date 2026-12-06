@@ -539,3 +539,85 @@ def test_generator_rejects_non_ascii_before_writing(tmp_path: Path) -> None:
     assert proc.returncode == 2
     assert "printable ASCII" in proc.stderr
     assert not out.exists() and not header.exists()
+
+
+def run_generator_raw(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(GENERATOR), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_generator_rejects_invalid_fetch_record(tmp_path: Path) -> None:
+    """A malformed fetch record fails generation instead of shipping."""
+    root = make_repo_root(tmp_path / "root")
+
+    for overrides in ({"dirty": "false"}, {"commit": None}):
+        fetch = write_fetch_json(tmp_path / "fetch.json", **overrides)
+        out = tmp_path / "info.json"
+        header = tmp_path / "h.h"
+        proc = run_generator_raw(
+            "--fetch",
+            str(fetch),
+            "--repo-root",
+            str(root),
+            "--compiler",
+            "gcc",
+            "--out",
+            str(out),
+            "--header",
+            str(header),
+        )
+        assert proc.returncode == 2, overrides
+        assert "not a valid identity" in proc.stderr
+        assert not out.exists() and not header.exists()
+
+
+def test_cli_validate_reports_invalid_derived_record_as_derivation(tmp_path: Path, capsys) -> None:
+    root, _, info_path, _ = prepared_identity(tmp_path)
+    (root / "tools" / "fetch_firmware.py").write_text(
+        'print(\'{"source": "local", "repository": "r", "ref": "main", '
+        '"commit": "nope", "dirty": false}\')\n',
+        encoding="utf-8",
+    )
+
+    argv = ["build-info", "validate", str(info_path), "--repo-root", str(root)]
+    assert cli.main(argv) == 3
+    assert "invalid record" in capsys.readouterr().err
+
+
+def test_c_header_marks_unknown_repository(tmp_path: Path) -> None:
+    root = make_repo_root(tmp_path / "root")
+    header = tmp_path / "h.h"
+    fetch = write_fetch_json(tmp_path / "fetch.json", source="local", repository=None)
+    generate_into(root, fetch, tmp_path / "info.json", "--header", str(header))
+
+    text = header.read_text(encoding="utf-8")
+    assert '#define SFEMU_FIRMWARE_REPOSITORY ""' in text
+    assert "#define SFEMU_FIRMWARE_REPOSITORY_KNOWN 0" in text
+    assert "None" not in text
+
+    known = tmp_path / "known.h"
+    fetch = write_fetch_json(tmp_path / "fetch2.json")
+    generate_into(root, fetch, tmp_path / "info2.json", "--header", str(known))
+    assert "#define SFEMU_FIRMWARE_REPOSITORY_KNOWN 1" in known.read_text(encoding="utf-8")
+
+
+def test_emulator_name_is_validated_and_compared(tmp_path: Path, capsys) -> None:
+    root, fixture, info_path, info = prepared_identity(tmp_path)
+
+    for bad in (None, ""):
+        broken = json.loads(json.dumps(info))
+        broken["emulator"]["name"] = bad
+        try:
+            buildinfo.validate_structure(broken)
+        except buildinfo.BuildInfoError as exc:
+            assert "emulator.name" in str(exc)
+        else:
+            raise AssertionError(f"emulator.name {bad!r} should be rejected")
+
+    info["emulator"]["name"] = "something_else"
+    info_path.write_text(json.dumps(info), encoding="utf-8")
+    assert cli.main(validate_args(info_path, root, fixture)) == 1
+    assert "emulator.name" in capsys.readouterr().err

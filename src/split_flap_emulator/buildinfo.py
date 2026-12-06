@@ -110,26 +110,8 @@ def load(path: Path) -> dict:
     return info
 
 
-def validate_structure(info: dict) -> None:
-    """Check that required fields exist and hold plausible values.
-
-    Structural only: no environment is contacted, so validation works on a
-    build artifact alone. ``validate_against`` adds the comparison to a
-    freshly derived identity.
-    """
-    if not isinstance(info, dict):
-        raise BuildInfoError("build identity is not a JSON object")
-    if info.get("schema") != SCHEMA_VERSION:
-        raise BuildInfoError(
-            f"unsupported build identity schema {info.get('schema')!r}; this "
-            f"build tooling implements schema {SCHEMA_VERSION}"
-        )
-
-    emulator = info.get("emulator")
-    if not isinstance(emulator, dict) or not isinstance(emulator.get("version"), str):
-        raise BuildInfoError("identity has no usable 'emulator.version'")
-
-    firmware = info.get("firmware")
+def validate_firmware(firmware: object) -> None:
+    """Check one firmware record (as the fetch script prints it) for validity."""
     if not isinstance(firmware, dict):
         raise BuildInfoError("identity has no 'firmware' object")
     if firmware.get("source") not in FIRMWARE_SOURCES:
@@ -148,6 +130,30 @@ def validate_structure(info: dict) -> None:
         raise BuildInfoError("identity has no usable 'firmware.commit' (40-hex)")
     if not isinstance(firmware.get("dirty"), bool):
         raise BuildInfoError("identity has no usable 'firmware.dirty'")
+
+
+def validate_structure(info: dict) -> None:
+    """Check that required fields exist and hold plausible values.
+
+    Structural only: no environment is contacted, so validation works on a
+    build artifact alone. ``validate_against`` adds the comparison to a
+    freshly derived identity.
+    """
+    if not isinstance(info, dict):
+        raise BuildInfoError("build identity is not a JSON object")
+    if info.get("schema") != SCHEMA_VERSION:
+        raise BuildInfoError(
+            f"unsupported build identity schema {info.get('schema')!r}; this "
+            f"build tooling implements schema {SCHEMA_VERSION}"
+        )
+
+    emulator = info.get("emulator")
+    if not isinstance(emulator, dict) or not isinstance(emulator.get("version"), str):
+        raise BuildInfoError("identity has no usable 'emulator.version'")
+    if not isinstance(emulator.get("name"), str) or not emulator["name"]:
+        raise BuildInfoError("identity has no usable 'emulator.name'")
+
+    validate_firmware(info.get("firmware"))
 
     build = info.get("build")
     if not isinstance(build, dict):
@@ -181,12 +187,13 @@ def diff(actual: dict, recorded: dict) -> list[str]:
     """
     differences: list[str] = []
 
-    actual_version = actual.get("emulator", {}).get("version")
-    recorded_version = recorded.get("emulator", {}).get("version")
-    if actual_version != recorded_version:
-        differences.append(
-            f"emulator.version: recorded {recorded_version!r} != derived {actual_version!r}"
-        )
+    for key in ("name", "version"):
+        actual_value = actual.get("emulator", {}).get(key)
+        recorded_value = recorded.get("emulator", {}).get(key)
+        if actual_value != recorded_value:
+            differences.append(
+                f"emulator.{key}: recorded {recorded_value!r} != derived {actual_value!r}"
+            )
 
     recorded_firmware = recorded.get("firmware", {})
     actual_firmware = actual.get("firmware", {})
@@ -244,7 +251,7 @@ def build_identity(
     defines dictionary is stored sorted by name so the output only depends on
     the set of definitions, not the command-line order.
     """
-    return {
+    info = {
         "schema": SCHEMA_VERSION,
         "emulator": {"name": _EMULATOR_NAME, "version": version()},
         "firmware": {
@@ -264,6 +271,9 @@ def build_identity(
             "core": digest_tree(core_root),
         },
     }
+    # A bad fetch record fails here, not later at whoever loads the artifact.
+    validate_structure(info)
+    return info
 
 
 def _c_string(value: object) -> str:
@@ -286,7 +296,10 @@ def _c_string(value: object) -> str:
 def to_c_header(info: dict) -> str:
     """Render the identity as a C header for native builds to embed.
 
-    String fields must be printable ASCII (see ``_c_string``).
+    String fields must be printable ASCII (see ``_c_string``). A firmware
+    repository that is unknown (a local checkout with no origin) embeds as an
+    empty string with ``SFEMU_FIRMWARE_REPOSITORY_KNOWN`` set to 0, so native
+    code can tell unknown provenance from a repository with any given name.
     """
     firmware = info["firmware"]
     build = info["build"]
@@ -301,10 +314,11 @@ def to_c_header(info: dict) -> str:
         f"#define SFEMU_BUILD_SCHEMA_VERSION {info['schema']}",
         f"#define SFEMU_EMULATOR_NAME {_c_string(info['emulator']['name'])}",
         f"#define SFEMU_EMULATOR_VERSION {_c_string(info['emulator']['version'])}",
-        f"#define SFEMU_FIRMWARE_SOURCE {_c_string(str(firmware.get('source')))}",
-        f"#define SFEMU_FIRMWARE_REPOSITORY {_c_string(str(firmware.get('repository')))}",
-        f"#define SFEMU_FIRMWARE_REF {_c_string(str(firmware.get('ref')))}",
-        f"#define SFEMU_FIRMWARE_COMMIT {_c_string(str(firmware.get('commit')))}",
+        f"#define SFEMU_FIRMWARE_SOURCE {_c_string(firmware['source'])}",
+        f"#define SFEMU_FIRMWARE_REPOSITORY {_c_string(firmware.get('repository') or '')}",
+        f"#define SFEMU_FIRMWARE_REPOSITORY_KNOWN {'1' if firmware.get('repository') else '0'}",
+        f"#define SFEMU_FIRMWARE_REF {_c_string(firmware['ref'])}",
+        f"#define SFEMU_FIRMWARE_COMMIT {_c_string(firmware['commit'])}",
         f"#define SFEMU_FIRMWARE_DIRTY {'1' if firmware.get('dirty') else '0'}",
         "#define SFEMU_BUILD_DEFINES "
         + _c_string(",".join(f"{key}={value}" for key, value in defines.items())),

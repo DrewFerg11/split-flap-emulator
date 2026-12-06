@@ -114,13 +114,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    info = buildinfo.build_identity(
-        fetch=fetch,
-        defines=defines,
-        compiler=compiler,
-        shims_root=shims_root,
-        core_root=core_root,
-    )
+    try:
+        info = buildinfo.build_identity(
+            fetch=fetch,
+            defines=defines,
+            compiler=compiler,
+            shims_root=shims_root,
+            core_root=core_root,
+        )
+    except buildinfo.BuildInfoError as exc:
+        print(f"build_info: fetch record is not a valid identity: {exc}", file=sys.stderr)
+        return 2
 
     # Render the header first: a value the C header cannot carry fails before
     # anything is written, not after a half-finished output.
