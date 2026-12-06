@@ -24,6 +24,13 @@ static void test_speed_band_is_inclusive_and_rejecting(void) {
   TEST_CHECK(vclock_set_speed(&clock, 50, 1) == 0);  /* 50x, inclusive */
   TEST_CHECK(vclock_set_speed(&clock, 1, 5) == -1);  /* slower than 0.25x */
   TEST_CHECK(vclock_set_speed(&clock, 51, 1) == -1); /* faster than 50x */
+  /* The fractional half of the upper edge: every ratio in (50, 51) is
+     exactly out of band, and truncated division used to admit it. */
+  TEST_CHECK(vclock_set_speed(&clock, 101, 2) == -1);
+  TEST_CHECK(vclock_set_speed(&clock, 5099, 100) == -1);
+  /* ... while 100/2 (exactly 50x) and 99/2 (49.5x) stay in band. */
+  TEST_CHECK(vclock_set_speed(&clock, 100, 2) == 0);
+  TEST_CHECK(vclock_set_speed(&clock, 99, 2) == 0);
   TEST_CHECK(vclock_set_speed(&clock, 0, 1) == -1);
   TEST_CHECK(vclock_set_speed(&clock, 1, 0) == -1);
   TEST_CHECK(vclock_set_speed(&clock, -2, 1) == -1);

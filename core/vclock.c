@@ -10,17 +10,16 @@
 #include <stdint.h>
 
 static vclock_time_t vclock_add_saturating(vclock_time_t base, vclock_time_t delta) {
-  if (delta >= 0) {
-    if (base > INT64_MAX - delta) {
-      return INT64_MAX;
-    }
-    return base + delta;
+  /* delta must be non-negative: every caller grants forward time only, and
+   * non-positive deltas no-op upstream. base lives in [0, INT64_MAX], so the
+   * sum saturates at INT64_MAX and never underflows. */
+  if (delta <= 0) {
+    return base;
   }
-  /* Deltas below zero never pass a caller here; kept total for safety. */
-  if (base - delta < INT64_MIN) {
-    return INT64_MIN;
+  if (base > INT64_MAX - delta) {
+    return INT64_MAX;
   }
-  return base - (-delta);
+  return base + delta;
 }
 
 void vclock_init(vclock_t *clock) {
@@ -35,10 +34,14 @@ int vclock_in_speed_range(int64_t num, int64_t den) {
   }
   /* Overflow-safe comparisons of the rational speed against 50 and 1/4:
    * the band is 1/4 <= num/den <= 50. */
-  if (num / den > VCLOCK_SPEED_MAX_NUM) {
+  /* Exact, overflow-safe comparisons of the rational num/den against the
+   * band edges 50 and 1/4: truncated division would miss every speed in
+   * (50, 51). */
+  if (den <= INT64_MAX / VCLOCK_SPEED_MAX_NUM && num > VCLOCK_SPEED_MAX_NUM * den) {
     return 0;
   }
-  if (num < INT64_MAX / 4 && 4 * num < den) {
+  if (num < INT64_MAX / VCLOCK_SPEED_MIN_DEN &&
+      num * VCLOCK_SPEED_MIN_DEN < den * VCLOCK_SPEED_MIN_NUM) {
     return 0;
   }
   return 1;

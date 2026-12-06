@@ -26,7 +26,9 @@
 typedef int64_t vclock_time_t;
 
 /* The supported speed band, inclusive at both ends: speed = num/den with
- * 1/4 <= speed <= 50. Values are stored reduced to this band on set. */
+ * 1/4 <= speed <= 50. num and den are stored as given, which must already
+ * lie inside the band; out-of-band values are rejected, not clamped, and
+ * nothing is reduced. */
 #define VCLOCK_SPEED_MIN_NUM 1
 #define VCLOCK_SPEED_MIN_DEN 4
 #define VCLOCK_SPEED_MAX_NUM 50
