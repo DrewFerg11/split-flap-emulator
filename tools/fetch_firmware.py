@@ -17,7 +17,7 @@ stable schema consumed by later phases (build identity, provenance):
 
     {
       "source": "fresh" | "cache" | "local",
-      "repository": "<origin URL>",
+      "repository": "<origin URL, or null when the source is a local checkout without origin>",
       "ref": "<branch name or detached-HEAD note>",
       "commit": "<40-hex full sha>",
       "dirty": <bool>,
@@ -63,6 +63,8 @@ def load_pin(pin_file: Path) -> dict:
     except json.JSONDecodeError as exc:
         raise FetchError(f"pin file is not valid JSON: {pin_file}: {exc}") from exc
 
+    if not isinstance(data, dict):
+        raise FetchError(f"pin file must be a JSON object: {pin_file}")
     for key in ("repository", "ref", "commit"):
         value = data.get(key)
         if not isinstance(value, str) or not value:
@@ -176,6 +178,17 @@ def assert_clean_worktree(cache: Path, commit: str) -> None:
 def resolve_pinned(pin: dict, cache: Path) -> dict:
     """Resolve the pin through the cache, from network only when necessary."""
     commit = pin["commit"]
+    if cache.exists():
+        if not (cache / ".git").exists():
+            raise FetchError(
+                f"cache directory {cache} exists and is not a git "
+                "repository; the fetch refuses to adopt foreign files "
+                "(pass a fresh --cache-dir)"
+            )
+        # A dirty cache is an unknown source: refuse before the first
+        # mutating git call rather than after, so nothing is reset that the
+        # caller did not agree to have reset.
+        assert_clean_worktree(cache, commit)
     # Offline gate: a cached pin verifies without any remote contact. The
     # pin's ref and repository are enforced only on the fresh-fetch path
     # below; the cache path's guarantee is the commit object itself.
@@ -209,7 +222,6 @@ def resolve_pinned(pin: dict, cache: Path) -> dict:
             "or wrong"
         )
     checkout_and_verify(cache, commit)
-    assert_clean_worktree(cache, commit)
     return {
         "source": "fresh",
         "repository": pin["repository"],
@@ -230,10 +242,12 @@ def resolve_local(path: Path, pin: dict) -> dict:
         )
     commit = run_git(["rev-parse", "HEAD"], cwd=path)
     status = run_git(["status", "--porcelain"], cwd=path)
+    # Provenance must be observed, not inferred: a checkout without an
+    # origin reports no repository rather than borrowing the pin's.
     repository = run_git(["config", "--get", "remote.origin.url"], cwd=path, ok=False)
     branch = run_git(["symbolic-ref", "--short", "--quiet", "HEAD"], cwd=path, ok=False)
     if not repository:
-        repository = pin["repository"]
+        repository = None
     return {
         "source": "local",
         "repository": repository,

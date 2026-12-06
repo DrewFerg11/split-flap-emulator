@@ -189,6 +189,46 @@ def test_pin_validation_rejects_unknown_schemes(tmp_path: Path) -> None:
     assert "URL scheme" in proc.stderr
 
 
+def test_pin_must_be_a_json_object(tmp_path: Path) -> None:
+    """A JSON array, string or number is a pin error, not a crash."""
+    repo = tmp_path / "fixture"
+    make_fixture_repository(repo)
+    for document in ("[1, 2]", '"x"', "42"):
+        pin_path = tmp_path / "firmware.json"
+        pin_path.write_text(document, encoding="utf-8")
+        proc = run_tool("--pin", str(pin_path), expect_exit=2)
+        assert "JSON object" in proc.stderr
+
+
+def test_dirty_cache_is_refused_before_any_reset(tmp_path: Path) -> None:
+    """A cache the caller dirtied is never reset; the run refuses instead."""
+    repo = tmp_path / "fixture"
+    head = make_fixture_repository(repo)
+    pin = write_pin(tmp_path / "firmware.json", str(repo), "main", head)
+    cache = tmp_path / "cache"
+    run_tool("--pin", str(pin), "--cache-dir", str(cache))
+
+    # The user (or another tool) modified a file inside the cache tree.
+    readme = cache / "README.md"
+    readme.write_text("user's local change" + chr(10), encoding="utf-8")
+
+    proc = run_tool("--pin", str(pin), "--cache-dir", str(cache), expect_exit=2)
+    assert "dirty" in proc.stderr
+    # The user's change survives: nothing was reset.
+    assert readme.read_text(encoding="utf-8") == "user's local change" + chr(10)
+
+
+def test_local_without_origin_reports_no_repository(tmp_path: Path) -> None:
+    """Provenance is observed: no origin, no repository field."""
+    repo = tmp_path / "fixture"
+    head = make_fixture_repository(repo)
+    write_pin(tmp_path / "firmware.json", str(repo), "main", head)
+
+    result = run_tool_result("--local", str(repo))
+    assert result["commit"] == head
+    assert result["repository"] is None
+
+
 def test_local_requires_a_git_checkout(tmp_path: Path) -> None:
     """A bare directory has no recordable identity, so --local refuses it."""
     empty = tmp_path / "not-a-repo"
