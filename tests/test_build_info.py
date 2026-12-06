@@ -350,3 +350,110 @@ def test_cli_validate_reports_undeducible_identity(tmp_path: Path, capsys) -> No
     assert cli.main(argv) == 3
 
     assert "cannot derive" in capsys.readouterr().err
+
+
+def test_digest_framing_separates_records(tmp_path: Path) -> None:
+    """A file imitating a sibling's name and bytes digests differently."""
+    honest = tmp_path / "honest"
+    honest.mkdir()
+    (honest / "a").write_bytes(b"hello")
+    (honest / "b").write_bytes(b"world")
+
+    forged = tmp_path / "forged"
+    forged.mkdir()
+    (forged / "a").write_bytes(b"hellob\0world")
+
+    assert buildinfo.digest_tree(honest) != buildinfo.digest_tree(forged)
+
+
+def prepared_identity(tmp_path: Path) -> tuple[Path, Path, Path, dict]:
+    """A matching identity (local fixture source), its root and fixture."""
+    fixture = tmp_path / "fixture"
+    head = make_fixture_repository(fixture)
+    root = make_repo_root(tmp_path / "root")
+    (root / "firmware.json").write_text(
+        json.dumps({"repository": str(fixture), "ref": "main", "commit": head}),
+        encoding="utf-8",
+    )
+    fetch_json = tmp_path / "fetch.json"
+    fetch_json.write_text(
+        json.dumps(run_fetch(local=fixture, pin=root / "firmware.json")),
+        encoding="utf-8",
+    )
+    info_path = tmp_path / "info.json"
+    info = generate_into(root, fetch_json, info_path)
+    return root, fixture, info_path, info
+
+
+def test_cli_validate_checks_defines_and_compiler_when_given(tmp_path: Path, capsys) -> None:
+    root, fixture, info_path, _ = prepared_identity(tmp_path)
+    base = validate_args(info_path, root, fixture)
+
+    assert cli.main([*base, "--define", "A=2", "--define", "X=1"]) == 0
+    assert cli.main([*base, "--compiler", "gcc test 9.9"]) == 0
+
+    assert cli.main([*base, "--define", "FAKE=1"]) == 1
+    assert "build.defines" in capsys.readouterr().err
+    assert cli.main([*base, "--compiler", "clang other"]) == 1
+    assert "build.compiler" in capsys.readouterr().err
+
+
+def test_structure_rejects_unknown_firmware_source(tmp_path: Path) -> None:
+    _, _, _, info = prepared_identity(tmp_path)
+
+    for bad in ("garbage", None):
+        info["firmware"]["source"] = bad
+        try:
+            buildinfo.validate_structure(info)
+        except buildinfo.BuildInfoError as exc:
+            assert "firmware.source" in str(exc)
+        else:
+            raise AssertionError(f"source {bad!r} should be rejected")
+
+
+def test_null_repository_needs_a_local_source(tmp_path: Path) -> None:
+    _, _, _, info = prepared_identity(tmp_path)
+    info["firmware"]["repository"] = None
+
+    info["firmware"]["source"] = "local"
+    buildinfo.validate_structure(info)
+
+    for source in ("fresh", "cache"):
+        info["firmware"]["source"] = source
+        try:
+            buildinfo.validate_structure(info)
+        except buildinfo.BuildInfoError as exc:
+            assert "firmware.repository" in str(exc)
+        else:
+            raise AssertionError(f"null repository with source {source!r} should fail")
+
+
+def test_cli_validate_detects_provenance_swap(tmp_path: Path, capsys) -> None:
+    """Claiming a fetched source for a local derivation is a mismatch."""
+    root, fixture, info_path, info = prepared_identity(tmp_path)
+    # A fetched record carries a repository, so the swap is structurally valid.
+    info["firmware"]["source"] = "fresh"
+    info["firmware"]["repository"] = "https://firmware.invalid/repo.git"
+    info_path.write_text(json.dumps(info), encoding="utf-8")
+
+    assert cli.main(validate_args(info_path, root, fixture)) == 1
+    assert "firmware.source" in capsys.readouterr().err
+
+
+def test_fresh_and_cache_sources_compare_equal() -> None:
+    recorded = {"firmware": {"source": "fresh"}}
+    assert buildinfo.diff({"firmware": {"source": "cache"}}, recorded) == []
+
+
+def test_cli_validate_reports_bad_fetch_output(tmp_path: Path, capsys) -> None:
+    root, _, info_path, _ = prepared_identity(tmp_path)
+    (root / "tools" / "fetch_firmware.py").write_text("print('not json')\n", encoding="utf-8")
+
+    argv = ["build-info", "validate", str(info_path), "--repo-root", str(root)]
+    assert cli.main(argv) == 3
+    assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_cli_usage_error_has_its_own_exit_status(capsys) -> None:
+    assert cli.main(["build-info", "validate", "--no-such-flag"]) == 64
+    assert "usage" in capsys.readouterr().err.lower()

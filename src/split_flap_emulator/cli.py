@@ -92,6 +92,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="derive identity from this local firmware checkout",
     )
+    validate.add_argument(
+        "--define",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="also check the recorded build defines equal these (repeatable); "
+        "defines are not checked unless given, as the environment cannot re-derive them",
+    )
+    validate.add_argument(
+        "--compiler",
+        default=None,
+        metavar="STRING",
+        help="also check the recorded compiler string equals this; not checked unless given",
+    )
     return parser
 
 
@@ -120,11 +134,26 @@ def _derive_identity(args: argparse.Namespace) -> dict:
     if proc.returncode != 0:
         raise buildinfo.DerivationError(f"deriving identity failed:\n{proc.stderr.strip()}")
 
+    try:
+        firmware = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise buildinfo.DerivationError(f"fetch script output is not valid JSON: {exc}") from exc
+    if not isinstance(firmware, dict):
+        raise buildinfo.DerivationError("fetch script output is not a JSON object")
+
+    # Defines and compiler come from the build invocation, so they are part of
+    # the derived identity only when the caller supplies them.
+    build: dict = {}
+    if args.define:
+        build["defines"] = buildinfo.canonical_defines(args.define)
+    if args.compiler is not None:
+        build["compiler"] = args.compiler.strip()
+
     return {
         "schema": buildinfo.SCHEMA_VERSION,
         "emulator": {"name": PACKAGE, "version": version()},
-        "firmware": json.loads(proc.stdout),
-        "build": {},
+        "firmware": firmware,
+        "build": build,
         "digests": {
             "shims": buildinfo.digest_tree(repo_root / "shims"),
             "core": buildinfo.digest_tree(repo_root / "core"),
@@ -165,10 +194,19 @@ def main(argv: list[str] | None = None) -> int:
     ``--version`` exits through ``argparse`` with status 0 after printing the
     version; the ``build-info`` subcommands return their own statuses (0 on
     success, 2 on an unusable identity file, 1 on a mismatch, 3 when the
-    identity cannot be re-derived).
+    identity cannot be re-derived, 64 on a command-line usage error so a bad
+    invocation is distinguishable from a bad identity file).
     """
     parser = build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        # argparse reports usage errors with status 2, which this tool uses
+        # for an unusable identity file; remap it (EX_USAGE) and let --help
+        # and --version pass through with their own 0.
+        if exc.code == 2:
+            return 64
+        raise
 
     if args.command == "build-info":
         try:

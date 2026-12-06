@@ -26,6 +26,9 @@ SCHEMA_VERSION = 1
 #: Path of the build identity file, as later phases write and read it.
 DEFAULT_BUILD_INFO_PATH = Path("build") / "build-info.json"
 
+#: Values the fetch script reports for how the firmware source was resolved.
+FIRMWARE_SOURCES = ("fresh", "cache", "local")
+
 _EMULATOR_NAME = PACKAGE
 _HEX_DIGITS = set("0123456789abcdef")
 
@@ -55,9 +58,12 @@ def digest_tree(root: Path) -> str:
 
     Deterministic and independent of operating system specifics: records are
     visited in sorted order of their posix-style relative path, and each
-    record feeds the relative path, a NUL separator, and the file bytes. An
-    empty or missing directory digests like the empty input, so an empty
-    source tree has a stable digest too.
+    record feeds the relative path, a NUL separator, the decimal byte length of
+    the content, a second NUL, and the file bytes. The length makes every
+    record self-delimiting: without it a file whose bytes happen to spell out
+    a sibling's name and content would digest like the two-file tree it
+    imitates. An empty or missing directory digests like the empty input, so
+    an empty source tree has a stable digest too.
     """
     digest = hashlib.sha256()
     records: list[tuple[str, bytes]] = []
@@ -69,6 +75,8 @@ def digest_tree(root: Path) -> str:
     for relative, content in records:
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
+        digest.update(str(len(content)).encode("ascii"))
+        digest.update(b"\0")
         digest.update(content)
     return digest.hexdigest()
 
@@ -79,6 +87,11 @@ def _is_full_sha256(value: object) -> bool:
 
 def _is_full_git_sha(value: object) -> bool:
     return isinstance(value, str) and len(value) == 40 and set(value) <= _HEX_DIGITS
+
+
+def _source_origin(source: object) -> str:
+    """Collapse fresh and cached fetches: both are "the pinned commit, fetched"."""
+    return "local" if source == "local" else "fetched"
 
 
 def load(path: Path) -> dict:
@@ -115,6 +128,10 @@ def validate_structure(info: dict) -> None:
     firmware = info.get("firmware")
     if not isinstance(firmware, dict):
         raise BuildInfoError("identity has no 'firmware' object")
+    if firmware.get("source") not in FIRMWARE_SOURCES:
+        raise BuildInfoError(
+            f"identity has no usable 'firmware.source' (one of {', '.join(FIRMWARE_SOURCES)})"
+        )
     for key in ("repository", "ref"):
         value = firmware.get(key)
         if not isinstance(value, str) or not value:
@@ -149,7 +166,14 @@ def diff(actual: dict, recorded: dict) -> list[str]:
 
     The emulator version is compared exactly (a mismatch usually means the
     identity was made by a different build of the package); firmware fields
-    and digests carry every difference.
+    and digests carry every difference. ``firmware.source`` is compared only
+    as "local checkout" against "fetched at the pin": a fresh fetch and a warm
+    cache resolve the same commit, so which of the two ran is not identity.
+
+    ``build.defines`` and ``build.compiler`` come from the build invocation,
+    not the environment, so the derived side can only supply them when the
+    caller passes them in. They are compared when ``actual`` carries them and
+    skipped otherwise.
     """
     differences: list[str] = []
 
@@ -168,6 +192,25 @@ def diff(actual: dict, recorded: dict) -> list[str]:
         if recorded_value != actual_value:
             differences.append(
                 f"firmware.{key}: recorded {recorded_value!r} != derived {actual_value!r}"
+            )
+
+    recorded_origin = _source_origin(recorded_firmware.get("source"))
+    actual_origin = _source_origin(actual_firmware.get("source"))
+    if recorded_origin != actual_origin:
+        differences.append(
+            f"firmware.source: recorded {recorded_firmware.get('source')!r} "
+            f"!= derived {actual_firmware.get('source')!r}"
+        )
+
+    actual_build = actual.get("build", {})
+    recorded_build = recorded.get("build", {})
+    for key in ("defines", "compiler"):
+        if key not in actual_build:
+            continue
+        if recorded_build.get(key) != actual_build[key]:
+            differences.append(
+                f"build.{key}: recorded {recorded_build.get(key)!r} "
+                f"!= derived {actual_build[key]!r}"
             )
 
     recorded_digests = recorded.get("digests", {})
