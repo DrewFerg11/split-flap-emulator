@@ -3,14 +3,20 @@
  * deterministic under equal timestamps, and the re-exec reset must keep the
  * hub's timeline while the client's local time restarts. */
 
+/* kill and waitpid live behind the POSIX feature macro in strict C11. */
+#define _POSIX_C_SOURCE 200809L
+
 #include "acutest.h"
 #include "hub.h"
 
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* The scenario runs against a handful of dummy modules. */
 #define CLIENT_COUNT 3
@@ -183,6 +189,78 @@ static void test_scenario_is_identical_across_runs(void) {
   TEST_CHECK(strstr(first.text, "clock-at=2000\n") != NULL);
 }
 
+/* A burst far larger than the socket buffer and the framing buffer: every
+ * report must arrive, in order, with the hub draining as the modules write. */
+static void test_burst_larger_than_the_buffers_drains_completely(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+
+  /* Bus-rate mode: one byte event per microsecond of granted local time. */
+  char *argv0[5] = {SFEMU_TEST_DUMMY_PATH, "b0", "0", "1", NULL};
+  char *argv1[5] = {SFEMU_TEST_DUMMY_PATH, "b1", "0", "1", NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "b0", SFEMU_TEST_DUMMY_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_add_program(&hub, "b1", SFEMU_TEST_DUMMY_PATH, argv1) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  const long burst_us = 20000;
+  TEST_CHECK(sfemu_hub_deliver_advance(&hub, burst_us * 1000L) == 0);
+
+  trace_t trace = {{0}, 0};
+  const size_t expected = 2 * (size_t)burst_us;
+  if (!TEST_CHECK(wait_for_events(&hub, expected, 20000, &trace) == 0)) {
+    TEST_MSG("%s", trace.text);
+  }
+
+  /* All of them, in time order, and equal times in source order. */
+  size_t popped = 0;
+  vclock_time_t last_at = -1;
+  uint32_t last_source = 0;
+  int ordered = 1;
+  sfemu_event event;
+  while (sfemu_hub_pop_event(&hub, &event) == 0) {
+    if (event.at < last_at || (event.at == last_at && event.source < last_source)) {
+      ordered = 0;
+    }
+    last_at = event.at;
+    last_source = event.source;
+    free(event.payload);
+    popped++;
+  }
+  TEST_CHECK(popped == expected);
+  TEST_CHECK(ordered);
+
+  TEST_CHECK(sfemu_hub_shutdown(&hub, 5000) == 0);
+  sfemu_hub_free(&hub);
+}
+
+/* A module that has died must fail the grant, not kill the hub: writing to
+ * its closed socket would raise SIGPIPE if the hub did not ask for EPIPE. */
+static void test_grant_to_a_dead_module_fails_without_killing_the_hub(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+
+  char *argv0[3] = {SFEMU_TEST_DUMMY_PATH, "d0", NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "d0", SFEMU_TEST_DUMMY_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  /* Kill it and reap it ourselves; the hub still believes it is alive. */
+  pid_t pid = hub.clients[0].pid;
+  kill(pid, SIGKILL);
+  int status = 0;
+  TEST_CHECK(waitpid(pid, &status, 0) == pid);
+
+  /* The write fails (EPIPE) and says so; the process is still here. */
+  TEST_CHECK(sfemu_hub_deliver_advance(&hub, 1000) == -1);
+
+  sfemu_hub_free(&hub);
+}
+
 static void test_event_queue_orders_by_time_then_submission(void) {
   sfemu_event_queue queue;
   sfemu_equeue_init(&queue);
@@ -234,6 +312,10 @@ static void test_event_queue_orders_equal_times_by_source(void) {
 }
 
 TEST_LIST = {{"scenario identical across runs", test_scenario_is_identical_across_runs},
+             {"burst larger than the buffers drains completely",
+              test_burst_larger_than_the_buffers_drains_completely},
+             {"grant to a dead module fails without killing the hub",
+              test_grant_to_a_dead_module_fails_without_killing_the_hub},
              {"event queue equal times by source", test_event_queue_orders_equal_times_by_source},
              {"event queue time then submission", test_event_queue_orders_by_time_then_submission},
              {NULL, NULL}};

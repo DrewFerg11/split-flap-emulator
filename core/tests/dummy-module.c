@@ -1,12 +1,18 @@
-/* A scripted module client for hub tests.
+/* A scripted module client for hub tests and the lockstep spike.
  *
  * Spawned by the hub; finds its hub socket at SFEMU_HUB_FD (which survives
- * its own re-exec reset). The script is fixed: GREET once, then for every
- * ADVANCE report one EVENT at exactly the granted local deadline, carrying a
- * payload that names the client uid, the generation (how many times it has
- * re-exec'd), and how many grants it has served. RESET re-execs this same
- * program (same pid, fresh image); SHUTDOWN exits cleanly. Nothing here
- * depends on timing, so the exchange is byte-for-byte reproducible.
+ * its own re-exec reset). Two scripts:
+ *
+ * - Default: GREET once, then for every ADVANCE report one EVENT at exactly
+ *   the granted local deadline - the deterministic exchange the hub's
+ *   determinism test replays byte for byte.
+ * - Bus-rate mode (third argument, MICROSECONDS-per-byte): every ADVANCE to a
+ *   local deadline reports one byte event per interval, as an RS-485 byte
+ *   stream would arrive (one byte per 40 us on the real bus). The spike
+ *   (plan P2.4) measures hub costs against this stream.
+ *
+ * RESET re-execs this same program (same pid, fresh image); SHUTDOWN exits
+ * cleanly. Nothing depends on timing.
  */
 
 /* POSIX interfaces (execv) live behind the feature-test macro because the
@@ -46,10 +52,12 @@ static void send_message(int fd, uint32_t type, int64_t time_ns, const uint8_t *
   }
 }
 
-static void re_exec_self(char *const argv[], int generation) {
+static void re_exec_self(int argc, char *const argv[], int generation) {
   char generation_text[16];
   snprintf(generation_text, sizeof(generation_text), "%d", generation);
-  char *child_argv[4] = {argv[0], argv[1], generation_text, NULL};
+  /* The bus-rate argument (argv[3], when given) survives the re-exec, so a
+   * reset module keeps reporting at the rate it was started with. */
+  char *child_argv[5] = {argv[0], argv[1], generation_text, argc > 3 ? argv[3] : NULL, NULL};
   execv(argv[0], child_argv);
   _exit(127);
 }
@@ -61,6 +69,9 @@ int main(int argc, char *argv[]) {
   const char *uid = argv[1];
   int generation = argc > 2 ? atoi(argv[2]) : 0;
   int served = 0;
+  /* Bus-rate mode: argv[3], in microseconds of local time per byte event. */
+  long rate_us = argc > 3 ? atol(argv[3]) : 0;
+  long reported_us = 0;
 
   uint8_t greet[SFEMU_PROTOCOL_UID_SIZE] = {0};
   strncpy((char *)greet, uid, sizeof(greet) - 1);
@@ -84,13 +95,25 @@ int main(int argc, char *argv[]) {
     (void)payload;
 
     if (type == SFEMU_MSG_ADVANCE) {
+      long deadline_us = (long)(time_ns / 1000);
+      if (rate_us > 0) {
+        /* Bus-rate mode: one byte event per rate interval up to the grant. */
+        uint8_t byte_payload[1] = {0};
+        while (reported_us + rate_us <= deadline_us) {
+          reported_us += rate_us;
+          byte_payload[0] = (uint8_t)(reported_us & 0xffu);
+          send_message(SFEMU_HUB_FD, SFEMU_MSG_EVENT, reported_us * 1000, byte_payload,
+                       sizeof(byte_payload));
+        }
+        continue;
+      }
       char report[SFEMU_PROTOCOL_MAX_PAYLOAD];
       int report_size =
           snprintf(report, sizeof(report), "event:%s:%d:%d", uid, generation, served++);
       send_message(SFEMU_HUB_FD, SFEMU_MSG_EVENT, time_ns, (const uint8_t *)report,
                    (uint32_t)report_size);
     } else if (type == SFEMU_MSG_RESET) {
-      re_exec_self(argv, generation + 1);
+      re_exec_self(argc, argv, generation + 1);
     } else if (type == SFEMU_MSG_SHUTDOWN) {
       return 0;
     }
