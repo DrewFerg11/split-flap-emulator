@@ -31,7 +31,7 @@ static void make_module(sfemu_module *module, sfemu_size_class size, uint32_t se
   desc.direction = direction;
   sfemu_module_truth truth;
   sfemu_module_realize(&truth, &desc, seed, index);
-  sfemu_module_init(module, &truth);
+  TEST_ASSERT(sfemu_module_init(module, &truth) == 0);
 }
 
 typedef struct {
@@ -106,7 +106,7 @@ static void test_slip_scales_counts_per_drum_revolution(void) {
   truth.drum.slip_ratio = 0.8;
 
   sfemu_module module;
-  sfemu_module_init(&module, &truth);
+  TEST_ASSERT(sfemu_module_init(&module, &truth) == 0);
   homing_t homing;
   collect_home_edges(&module, 0.8, &homing);
   TEST_CHECK(homing.found == EDGES);
