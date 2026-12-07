@@ -18,12 +18,15 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Reports dispatched per readable client per service round. Draining a
- * readable socket matters for more than fairness: a module that reports a
+/* Reports dispatched per client per service round. A module that reports a
  * burst per grant (bus-rate pacing) keeps making progress only while the hub
- * drains its reports, so stopping early turns backpressure into a deadlock
- * against the bounded socketpair buffer. Per-socket drains still run in
- * client index order, which keeps arrival order deterministic. */
+ * drains its reports, so a drain reads until the socket is empty rather than
+ * stopping after one read. The cap is the fairness contract: one chatty
+ * client delays the others by at most this many frames per round, and what
+ * is left (in the socket or already in its framing buffer) is picked up by
+ * the next round, which visits every client whether or not poll flagged it.
+ * The order of events does not depend on any of this: equal-time events
+ * order by source index in the queue. */
 #define SFEMU_MAX_DRAIN_PER_ROUND 1024
 /* Slice, in milliseconds, for bounded waits. */
 #define SFEMU_WAIT_SLICE_MS 5
@@ -148,7 +151,9 @@ static int write_all(int fd, const uint8_t *data, size_t size) {
   size_t written = 0;
   int waited_ms = 0;
   while (written < size) {
-    ssize_t sent = write(fd, data + written, size - written);
+    /* send, not write: a module that has died must fail this call with
+     * EPIPE, not raise SIGPIPE and take the whole hub down with it. */
+    ssize_t sent = send(fd, data + written, size - written, MSG_NOSIGNAL);
     if (sent < 0) {
       if (errno == EINTR) {
         continue;
@@ -157,7 +162,10 @@ static int write_all(int fd, const uint8_t *data, size_t size) {
         /* A full send buffer is transient (the module is mid-burst); wait
          * for writability instead of failing the grant. */
         struct pollfd writable = {fd, POLLOUT, 0};
-        poll(&writable, 1, 20);
+        int ready = poll(&writable, 1, 20);
+        if (ready > 0 && (writable.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+          return -1; /* the peer is gone: no point waiting for room */
+        }
         waited_ms += 20;
         continue;
       }
@@ -250,9 +258,6 @@ static int client_dispatch_frame(sfemu_hub *hub, sfemu_hub_client *client) {
   uint32_t size = 0;
   int64_t time_ns = 0;
   if (sfemu_proto_decode_header(client->inbuf, &type, &size, &time_ns) != 0) {
-    uint32_t first_word = sfemu_proto_decode_u32(client->inbuf);
-    fprintf(stderr, "hub-debug: undecodable frame, first word=%u inlen=%zu\n", first_word,
-            client->inlen);
     return -1;
   }
   if (client->inlen < SFEMU_PROTOCOL_HEADER_SIZE + (size_t)size) {
@@ -358,11 +363,9 @@ int sfemu_hub_service(sfemu_hub *hub, int timeout_ms) {
 
   int ready = poll(polls, (nfds_t)polled, timeout_ms);
   if (ready < 0) {
-    if (errno != EINTR) {
-      return -1;
-    }
+    int interrupted = errno == EINTR;
     free(polls);
-    return 0;
+    return interrupted ? 0 : -1;
   }
 
   /* Dispatch in client index order. Determinism of the event order does not

@@ -95,6 +95,9 @@ static int measure(int modules, long step_us, double *out_wall, double *out_hub_
 
   struct rusage hub_before;
   struct rusage children_before;
+  /* The hub's CPU is windowed to the run. A child's CPU only reaches
+   * RUSAGE_CHILDREN once it is reaped, so the module figure below covers each
+   * module's whole life, start-up included: an upper bound, not a window. */
   getrusage(RUSAGE_SELF, &hub_before);
   getrusage(RUSAGE_CHILDREN, &children_before);
 

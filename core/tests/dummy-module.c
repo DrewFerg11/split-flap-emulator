@@ -52,10 +52,12 @@ static void send_message(int fd, uint32_t type, int64_t time_ns, const uint8_t *
   }
 }
 
-static void re_exec_self(char *const argv[], int generation) {
+static void re_exec_self(int argc, char *const argv[], int generation) {
   char generation_text[16];
   snprintf(generation_text, sizeof(generation_text), "%d", generation);
-  char *child_argv[4] = {argv[0], argv[1], generation_text, NULL};
+  /* The bus-rate argument (argv[3], when given) survives the re-exec, so a
+   * reset module keeps reporting at the rate it was started with. */
+  char *child_argv[5] = {argv[0], argv[1], generation_text, argc > 3 ? argv[3] : NULL, NULL};
   execv(argv[0], child_argv);
   _exit(127);
 }
@@ -111,7 +113,7 @@ int main(int argc, char *argv[]) {
       send_message(SFEMU_HUB_FD, SFEMU_MSG_EVENT, time_ns, (const uint8_t *)report,
                    (uint32_t)report_size);
     } else if (type == SFEMU_MSG_RESET) {
-      re_exec_self(argv, generation + 1);
+      re_exec_self(argc, argv, generation + 1);
     } else if (type == SFEMU_MSG_SHUTDOWN) {
       return 0;
     }

@@ -31,7 +31,12 @@ granularities:
 - **batched** — one grant per 4 ms (100 bus bytes): 250 rounds.
 
 Wall time (monotonic), hub CPU and module CPU (children of the spike process,
-reaped) are reported per measurement. Every number below is one run; a repeat
+reaped) are reported per measurement. The two CPU columns are not measured the
+same way: hub CPU is windowed to the run, but the kernel only adds a child's
+CPU to the parent's children total once the child is reaped, so module CPU
+covers each module's whole life, including its start-up and exec. Read it as
+an upper bound on the steady-state per-module cost; it overstates it most at
+the small virtual durations. Every number below is one run; a repeat
 run matched within a few percent.
 
 ## Results
