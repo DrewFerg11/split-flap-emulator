@@ -18,6 +18,79 @@ static void set_error(char *error, size_t error_size, const char *format, ...) {
   va_end(args);
 }
 
+static int hex_digit(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+/* The optional P3.4 keys; absent keys keep their defaults. */
+static int optional_module_keys(const sfemu_json_value *object, sfemu_hw_module *module,
+                                char *error, size_t error_size) {
+  module->size = SFEMU_SIZE_33MM;
+  module->flaps = 52;
+  module->direction = 1;
+  module->has_uid = 0;
+
+  const sfemu_json_value *size = sfemu_json_get(object, "size");
+  if (size != NULL) {
+    if (size->type == SFEMU_JSON_STRING && strcmp(size->string, "33mm") == 0) {
+      module->size = SFEMU_SIZE_33MM;
+    } else if (size->type == SFEMU_JSON_STRING && strcmp(size->string, "200mm") == 0) {
+      module->size = SFEMU_SIZE_200MM;
+    } else {
+      set_error(error, error_size, "'size' must be \"33mm\" or \"200mm\"");
+      return -1;
+    }
+  }
+
+  const sfemu_json_value *flaps = sfemu_json_get(object, "flaps");
+  if (flaps != NULL) {
+    if (flaps->type != SFEMU_JSON_NUMBER || flaps->number < 1.0 || flaps->number > 1024.0 ||
+        flaps->number != floor(flaps->number)) {
+      set_error(error, error_size, "'flaps' must be an integer in [1, 1024]");
+      return -1;
+    }
+    module->flaps = (int32_t)flaps->number;
+  }
+
+  const sfemu_json_value *direction = sfemu_json_get(object, "direction");
+  if (direction != NULL) {
+    if (direction->type != SFEMU_JSON_NUMBER ||
+        (direction->number != 1.0 && direction->number != -1.0)) {
+      set_error(error, error_size, "'direction' must be 1 or -1");
+      return -1;
+    }
+    module->direction = (int32_t)direction->number;
+  }
+
+  const sfemu_json_value *uid = sfemu_json_get(object, "uid");
+  if (uid != NULL) {
+    if (uid->type != SFEMU_JSON_STRING || strlen(uid->string) != 2 * SFEMU_UID_BYTES) {
+      set_error(error, error_size, "'uid' must be %d hex digits", 2 * SFEMU_UID_BYTES);
+      return -1;
+    }
+    for (size_t i = 0; i < SFEMU_UID_BYTES; i++) {
+      int high = hex_digit(uid->string[2 * i]);
+      int low = hex_digit(uid->string[2 * i + 1]);
+      if (high < 0 || low < 0) {
+        set_error(error, error_size, "'uid' must be %d hex digits", 2 * SFEMU_UID_BYTES);
+        return -1;
+      }
+      module->uid[i] = (uint8_t)(high * 16 + low);
+    }
+    module->has_uid = 1;
+  }
+  return 0;
+}
+
 static int module_entry(const sfemu_json_value *object, sfemu_hw_module *module, char *error,
                         size_t error_size) {
   const sfemu_json_value *row = sfemu_json_get(object, "row");
@@ -55,7 +128,7 @@ static int module_entry(const sfemu_json_value *object, sfemu_hw_module *module,
     }
     *(numbers[i].target) = value->number;
   }
-  return 0;
+  return optional_module_keys(object, module, error, error_size);
 }
 
 int sfemu_hw_load(sfemu_hw_config *out, const char *text, size_t length, char *error,
@@ -126,7 +199,7 @@ int sfemu_hw_load(sfemu_hw_config *out, const char *text, size_t length, char *e
       /* Copy the inner reason out first: formatting into the buffer that
        * also supplies an argument would read it while it is overwritten. */
       char reason[256] = "invalid module entry";
-      if (error != NULL) {
+      if (error != NULL && error_size > 0) {
         snprintf(reason, sizeof(reason), "%s", error);
       }
       set_error(error, error_size, "module %zu: %s", i, reason);

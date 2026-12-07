@@ -158,7 +158,23 @@ static void test_exponent_minus_numbers_parse(void) {
   TEST_CHECK(strstr(error, "malformed JSON") != NULL);
 }
 
+static void test_zero_size_error_buffer_is_never_touched(void) {
+  /* No terminator and a size of zero: the loader must neither read nor
+   * write it (an overread here is what ASan flags). */
+  char tiny[8];
+  memset(tiny, 'x', sizeof(tiny));
+  const char *text = "{\"schema\": 1, \"rows\": 1,"
+                     " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 0,"
+                     " \"hall_offset_degrees\": 0, \"backlash_degrees\": 0}]}";
+  sfemu_hw_config config;
+  TEST_CHECK(sfemu_hw_load(&config, text, strlen(text), tiny, 0) == -1);
+  for (size_t i = 0; i < sizeof(tiny); i++) {
+    TEST_CHECK(tiny[i] == 'x');
+  }
+}
+
 TEST_LIST = {{"valid document loads", test_valid_document_loads},
+             {"zero size error buffer untouched", test_zero_size_error_buffer_is_never_touched},
              {"module errors are intact", test_module_errors_are_intact},
              {"exponent minus numbers parse", test_exponent_minus_numbers_parse},
              {"unknown schema version rejected", test_unknown_schema_version_is_rejected},
