@@ -16,4 +16,7 @@ Build helper and verifier scripts:
   from a fetch record, build defines, the compiler string, and digests of the
   shims and C core trees, so a native binary and a run report can state and
   cross-check what built them (plan P1.4).
+- `check_qemu_abi.py` — compares the callback ABI recorded in `qemu/abi.json` with
+  the pinned QEMU source, the launcher header and the built library, so a pin
+  bump cannot change the table layout unnoticed (plan P8.1).
 

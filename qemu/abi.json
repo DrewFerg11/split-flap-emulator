@@ -1,0 +1,53 @@
+{
+  "abi_version": 1,
+  "callbacks": {
+    "file": "hw/xtensa/esp32_picsimlab.c",
+    "struct": "callbacks_t",
+    "fields": [
+      "void (*picsimlab_write_pin)(int pin, int value);",
+      "void (*picsimlab_dir_pin)(int pin, int value);",
+      "int (*picsimlab_i2c_event)(const uint8_t id, const uint8_t addr, const uint16_t event);",
+      "uint8_t (*picsimlab_spi_event)(const uint8_t id, const uint16_t event);",
+      "void (*picsimlab_uart_tx_event)(const uint8_t id, const uint8_t value);",
+      "const short int * pinmap;",
+      "void (*picsimlab_rmt_event)(const uint8_t channel, const uint32_t config0, const uint32_t value);"
+    ]
+  },
+  "exports": [
+    {
+      "name": "qemu_picsimlab_register_callbacks",
+      "file": "hw/xtensa/esp32_picsimlab.c",
+      "prototype": "void qemu_picsimlab_register_callbacks(void * arg);"
+    },
+    {
+      "name": "qemu_picsimlab_set_pin",
+      "file": "hw/xtensa/esp32_picsimlab.c",
+      "prototype": "void qemu_picsimlab_set_pin(int pin,int value);"
+    },
+    {
+      "name": "qemu_picsimlab_uart_receive",
+      "file": "hw/xtensa/esp32_picsimlab.c",
+      "prototype": "void qemu_picsimlab_uart_receive(const int id, const uint8_t *buf, int size);"
+    },
+    {
+      "name": "qemu_picsimlab_get_internals",
+      "file": "hw/xtensa/esp32_picsimlab.c",
+      "prototype": "uint32_t * qemu_picsimlab_get_internals(int cfg);"
+    },
+    {
+      "name": "qemu_init",
+      "file": "include/sysemu/sysemu.h",
+      "prototype": "void qemu_init(int argc, char **argv);"
+    },
+    {
+      "name": "qemu_main_loop",
+      "file": "include/sysemu/sysemu.h",
+      "prototype": "int qemu_main_loop(void);"
+    },
+    {
+      "name": "qemu_cleanup",
+      "file": "include/sysemu/sysemu.h",
+      "prototype": "void qemu_cleanup(int);"
+    }
+  ]
+}
