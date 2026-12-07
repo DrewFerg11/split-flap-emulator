@@ -1,5 +1,5 @@
 {
-  "abi_version": 1,
+  "abi_version": 2,
   "callbacks": {
     "file": "hw/xtensa/esp32_picsimlab.c",
     "struct": "callbacks_t",
@@ -48,6 +48,55 @@
       "name": "qemu_cleanup",
       "file": "include/sysemu/sysemu.h",
       "prototype": "void qemu_cleanup(int);"
+    },
+    {
+      "name": "qemu_clock_get_ns",
+      "file": "include/qemu/timer.h",
+      "prototype": "int64_t qemu_clock_get_ns(QEMUClockType type);"
+    },
+    {
+      "name": "timer_init_full",
+      "file": "include/qemu/timer.h",
+      "prototype": "void timer_init_full(QEMUTimer *ts, QEMUTimerListGroup *timer_list_group, QEMUClockType type, int scale, int attributes, QEMUTimerCB *cb, void *opaque);"
+    },
+    {
+      "name": "timer_mod_ns",
+      "file": "include/qemu/timer.h",
+      "prototype": "void timer_mod_ns(QEMUTimer *ts, int64_t expire_time);"
+    },
+    {
+      "name": "timer_del",
+      "file": "include/qemu/timer.h",
+      "prototype": "void timer_del(QEMUTimer *ts);"
+    }
+  ],
+  "structs": [
+    {
+      "name": "QEMUTimer",
+      "keyword": "struct",
+      "file": "include/qemu/timer.h",
+      "fields": [
+        "int64_t expire_time;",
+        "QEMUTimerList *timer_list;",
+        "QEMUTimerCB *cb;",
+        "void *opaque;",
+        "QEMUTimer *next;",
+        "int attributes;",
+        "int scale;"
+      ],
+      "note": "The launcher provides the storage for its one timer and QEMU initialises it with timer_init_full, so the struct's size is part of the ABI."
+    }
+  ],
+  "constants": [
+    {
+      "name": "QEMU_CLOCK_VIRTUAL",
+      "file": "include/qemu/timer.h",
+      "declaration": "QEMU_CLOCK_VIRTUAL = 1,"
+    },
+    {
+      "name": "SCALE_NS",
+      "file": "include/qemu/timer.h",
+      "declaration": "#define SCALE_NS 1"
     }
   ]
 }

@@ -26,6 +26,12 @@ def make_source(tmp_path: Path, *, mutate=None) -> Path:
     by_file.setdefault(record["callbacks"]["file"], []).append(
         "typedef struct {\n    " + "\n    ".join(fields) + "\n} callbacks_t;"
     )
+    for struct in record["structs"]:
+        by_file.setdefault(struct["file"], []).append(
+            f"struct {struct['name']} {{\n    " + "\n    ".join(struct["fields"]) + "\n};"
+        )
+    for constant in record["constants"]:
+        by_file.setdefault(constant["file"], []).append(constant["declaration"])
     for name, lines in by_file.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +89,24 @@ def test_changed_prototype_is_a_mismatch(tmp_path):
     result = run_checker(source)
     assert result.returncode == 1
     assert "prototype not found" in result.stderr
+
+
+def test_changed_timer_struct_is_a_mismatch(tmp_path):
+    source = make_source(tmp_path)
+    path = source / "include/qemu/timer.h"
+    path.write_text(path.read_text().replace("int scale;", "int scale;\n    int extra;"))
+    result = run_checker(source)
+    assert result.returncode == 1
+    assert "struct QEMUTimer differs" in result.stderr
+
+
+def test_changed_constant_is_a_mismatch(tmp_path):
+    source = make_source(tmp_path)
+    path = source / "include/qemu/timer.h"
+    path.write_text(path.read_text().replace("QEMU_CLOCK_VIRTUAL = 1,", "QEMU_CLOCK_VIRTUAL = 2,"))
+    result = run_checker(source)
+    assert result.returncode == 1
+    assert "QEMU_CLOCK_VIRTUAL not as recorded" in result.stderr
 
 
 def test_header_that_drifts_from_the_record_fails(tmp_path):

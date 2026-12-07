@@ -7,7 +7,9 @@ are an ABI the pinned source defines, so a pin bump must prove they did not
 change. ``qemu/abi.json`` records the expected struct fields and prototypes;
 this script compares them with:
 
-  * the QEMU source tree (``--source``): the struct and every prototype;
+  * the QEMU source tree (``--source``): the callback table, every recorded
+    prototype, struct layout (the launcher sizes its timer storage from it)
+    and constant;
   * the launcher header (``--header``, default ``qemu/abi.h``): the struct the
     launcher compiles against, between its ``SFEMU-ABI`` markers;
   * optionally the built library (``--library``): every exported name is a
@@ -49,11 +51,21 @@ def read_text(path: Path) -> str:
         raise InputError(f"cannot read {path}: {error}") from error
 
 
-def struct_body(text: str, name: str, where: str) -> str:
-    """Return the compacted body of ``typedef struct { ... } <name>;``."""
-    match = re.search(r"typedef\s+struct\s*\{(.*?)\}\s*" + re.escape(name) + r"\s*;", text, re.S)
+def struct_body(text: str, name: str, where: str, keyword: str = "typedef") -> str:
+    """Return the compacted body of a struct declaration.
+
+    ``keyword`` is ``typedef`` for ``typedef struct { ... } <name>;`` and
+    ``struct`` for ``struct <name> { ... };``.
+    """
+    if keyword == "typedef":
+        pattern = r"typedef\s+struct\s*\{(.*?)\}\s*" + re.escape(name) + r"\s*;"
+        shown = f"typedef struct {{...}} {name};"
+    else:
+        pattern = r"struct\s+" + re.escape(name) + r"\s*\{(.*?)\}\s*;"
+        shown = f"struct {name} {{...}};"
+    match = re.search(pattern, text, re.S)
     if match is None:
-        raise InputError(f"{where}: no 'typedef struct {{...}} {name};' found")
+        raise InputError(f"{where}: no '{shown}' found")
     # Comments inside the body are not part of the layout.
     body = re.sub(r"/\*.*?\*/|//[^\n]*", "", match.group(1), flags=re.S)
     return compact(body)
@@ -88,6 +100,23 @@ def check(record: dict, source: Path, header: Path, library: Path | None) -> lis
         path = source / export["file"]
         if compact(export["prototype"]) not in compact(read_text(path)):
             problems.append(f"{path}: prototype not found: {export['prototype']}")
+
+    for struct in record.get("structs", []):
+        path = source / struct["file"]
+        expected_fields = compact("".join(struct["fields"]))
+        actual_fields = struct_body(read_text(path), struct["name"], str(path), struct["keyword"])
+        if actual_fields != expected_fields:
+            problems.append(
+                f"{path}: struct {struct['name']} differs from qemu/abi.json "
+                f"(source has {actual_fields!r}, record has {expected_fields!r})"
+            )
+
+    for constant in record.get("constants", []):
+        path = source / constant["file"]
+        if compact(constant["declaration"]) not in compact(read_text(path)):
+            problems.append(
+                f"{path}: {constant['name']} not as recorded: {constant['declaration']}"
+            )
 
     if library is not None:
         problems.extend(check_library(record, library))

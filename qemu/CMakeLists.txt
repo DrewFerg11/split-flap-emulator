@@ -1,33 +1,71 @@
-# The QEMU launcher (plan phase P8.1). The pinned QEMU is built separately by
-# qemu/build.sh as an unmodified shared library; the launcher loads it at run
-# time, so this target needs neither QEMU's sources nor its build.
+# The QEMU launcher and its bus attachment (plan phases P8.1 and P8.3). The
+# pinned QEMU is built separately by qemu/build.sh as an unmodified shared
+# library; the launcher loads it at run time, so these targets need neither
+# QEMU's sources nor its build.
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/qemu.json" qemu_pin_json)
 string(JSON qemu_pin_commit GET "${qemu_pin_json}" commit)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/qemu.json")
 
-add_executable(sfemu-qemu-launcher launcher.c)
+# The pinned firmware's protocol header (fetched at configure time by core/).
+set(sfemu_firmware_shared "${PROJECT_BINARY_DIR}/firmware/firmware/shared")
+
+# The attachment: guest UART and pins onto the bus model, plus the stand-in
+# modules that answer the controller. Nothing here depends on QEMU.
+add_library(sfemu_attach STATIC attach.c stub-modules.cpp)
+target_include_directories(sfemu_attach PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(sfemu_attach PRIVATE "${sfemu_firmware_shared}")
+target_link_libraries(sfemu_attach PUBLIC sfemu_core)
+set_target_properties(sfemu_attach PROPERTIES
+    CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+)
+
+find_package(Threads REQUIRED)
+add_executable(sfemu-qemu-launcher launcher.c glue.c)
 target_include_directories(sfemu-qemu-launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(sfemu-qemu-launcher PRIVATE SFEMU_QEMU_PIN="${qemu_pin_commit}")
-target_link_libraries(sfemu-qemu-launcher PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(sfemu-qemu-launcher PRIVATE sfemu_attach Threads::Threads ${CMAKE_DL_LIBS})
+
+# Attachment suite, driven by a simulated guest on a fake clock.
+add_executable(test-attach tests/test-attach.cpp)
+target_include_directories(test-attach PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/core/tests/vendor
+    "${sfemu_firmware_shared}"
+)
+target_link_libraries(test-attach PRIVATE sfemu_attach)
+set_target_properties(test-attach PROPERTIES
+    CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+)
+add_test(NAME test-attach COMMAND test-attach)
 
 # A stand-in library with the same entry points: proves the launcher loads a
-# library, checks its exports, registers the callback table before qemu_init
-# and passes arguments through.
+# library, checks its exports, registers the callback table before qemu_init,
+# passes arguments through and, with --modules, wires a guest to the bus.
 add_library(fake-qemu SHARED tests/fake-qemu.c)
 target_include_directories(fake-qemu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_test(NAME launcher-version-fake
     COMMAND sfemu-qemu-launcher --version --lib $<TARGET_FILE:fake-qemu>)
 set_tests_properties(launcher-version-fake PROPERTIES
-    PASS_REGULAR_EXPRESSION "callback ABI 1, QEMU pin ${qemu_pin_commit}")
+    PASS_REGULAR_EXPRESSION "callback ABI 2, QEMU pin ${qemu_pin_commit}")
 
 add_test(NAME launcher-registers-before-init
     COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> -- -M esp32 -nographic)
 set_tests_properties(launcher-registers-before-init PROPERTIES
     PASS_REGULAR_EXPRESSION
         "argv0=qemu-system-xtensa registered=1 pinmap_count=0.*arg -M.*arg esp32.*arg -nographic")
+
+# --modules adds -icount shift=3,sleep=off and installs the attachment's pin
+# map; the fake guest's discover frame comes back as a Ping reply from the one
+# module: 0xA5 sync, address 0, command 0x8e (discover | reply), 13 payload
+# bytes.
+add_test(NAME launcher-bus-attachment
+    COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> --modules 1 -- -M esp32)
+set_tests_properties(launcher-bus-attachment PROPERTIES
+    PASS_REGULAR_EXPRESSION
+        "pinmap_count=2.*arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e.*rx uart2 t=[0-9]+ 0d")
 
 # QEMU's own exit status is the launcher's: the stand-in's main loop returns 7.
 add_test(NAME launcher-propagates-status
@@ -39,11 +77,16 @@ add_test(NAME launcher-missing-library
     COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --version --lib /nonexistent/libqemu.so \
         2>/dev/null; test $? -eq 3")
 
+# A bad module count is a usage error.
+add_test(NAME launcher-rejects-bad-module-count
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> --modules 0 \
+        -- -M esp32 2>/dev/null; test $? -eq 2")
+
 # The real library, when one is built and named: `launcher --version` loads it
 # and finds every export the ABI record lists (the P8.1 acceptance check).
 if(DEFINED ENV{SFEMU_QEMU_LIB})
     add_test(NAME launcher-version-real
         COMMAND sfemu-qemu-launcher --version --lib $ENV{SFEMU_QEMU_LIB})
     set_tests_properties(launcher-version-real PROPERTIES
-        PASS_REGULAR_EXPRESSION "callback ABI 1, QEMU pin ${qemu_pin_commit}")
+        PASS_REGULAR_EXPRESSION "callback ABI 2, QEMU pin ${qemu_pin_commit}")
 endif()

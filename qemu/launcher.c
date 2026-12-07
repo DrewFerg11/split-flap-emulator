@@ -4,12 +4,17 @@
  * QEMU is used unmodified as a shared library (qemu/build.sh), and the model
  * lives in this process so it can read QEMU's virtual clock directly (plan
  * phase P8.3). The launcher therefore owns the entry point the library
- * deliberately leaves out. The callbacks registered here are placeholders
- * that discard events; the bus attachment replaces them in P8.3.
+ * deliberately leaves out.
+ *
+ * Without --modules the registered callbacks are placeholders that discard
+ * events. With --modules N the launcher attaches the guest's UART2 and two
+ * GPIOs to the bus model with N protocol-level stand-in modules (qemu/glue.h)
+ * and runs QEMU with -icount shift=3,sleep=off, so the model and the guest
+ * share one instruction-driven virtual clock.
  *
  * Usage:
  *   launcher --version [--lib PATH]
- *   launcher [--lib PATH] [--] <qemu arguments...>
+ *   launcher [--lib PATH] [--modules N] [--] <qemu arguments...>
  *
  * The library path comes from --lib, else $SFEMU_QEMU_LIB, else
  * libqemu-xtensa.so resolved by the dynamic loader.
@@ -24,14 +29,17 @@
 #include <string.h>
 
 #include "abi.h"
+#include "glue.h"
 
 #ifndef SFEMU_QEMU_PIN
 #define SFEMU_QEMU_PIN "unknown"
 #endif
 
 #define DEFAULT_LIBRARY "libqemu-xtensa.so"
+#define MAX_MODULES 247
 
-/* Placeholder callbacks: accept every event and do nothing. */
+/* Placeholder callbacks for a run with no bus attached: accept every event and
+ * do nothing. */
 static void on_write_pin(int pin, int value) {
   (void)pin;
   (void)value;
@@ -67,7 +75,7 @@ static void on_rmt_event(const uint8_t channel, const uint32_t config0, const ui
 }
 
 /* The pin map is count-prefixed: element 0 is the number of mapped pins, and
- * an empty map leaves every GPIO unwired until P8.3 names the real ones. */
+ * an empty map leaves every GPIO unwired. */
 static const short int empty_pinmap[1] = {0};
 
 typedef void (*register_fn)(void *);
@@ -81,6 +89,7 @@ struct qemu_api {
   init_fn init;
   main_loop_fn main_loop;
   cleanup_fn cleanup;
+  struct sfemu_glue_qemu glue;
 };
 
 /* Resolve one symbol, naming it on failure so a library that dropped an
@@ -92,6 +101,14 @@ static void *require_symbol(void *handle, const char *name) {
   return symbol;
 }
 
+static int require_all(void *handle, const char *const *names, size_t count) {
+  int missing = 0;
+  for (size_t i = 0; i < count; i++)
+    if (require_symbol(handle, names[i]) == NULL)
+      missing++;
+  return missing == 0 ? 0 : -1;
+}
+
 static int load_library(const char *path, struct qemu_api *api) {
   /* RTLD_GLOBAL: QEMU's modules resolve against the library's own symbols. */
   api->handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
@@ -99,8 +116,8 @@ static int load_library(const char *path, struct qemu_api *api) {
     fprintf(stderr, "launcher: cannot load '%s': %s\n", path, dlerror());
     return -1;
   }
-  /* Every export the ABI record lists (qemu/abi.json) that the launcher
-   * itself calls or that later phases rely on is checked here. */
+  /* Every export the ABI record lists (qemu/abi.json) is checked here, so a
+   * library that dropped one is reported by name. */
   static const char *const names[] = {
       "qemu_picsimlab_register_callbacks",
       "qemu_picsimlab_set_pin",
@@ -109,30 +126,43 @@ static int load_library(const char *path, struct qemu_api *api) {
       "qemu_init",
       "qemu_main_loop",
       "qemu_cleanup",
+      "qemu_clock_get_ns",
+      "timer_init_full",
+      "timer_mod_ns",
+      "timer_del",
   };
-  int missing = 0;
-  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
-    if (require_symbol(api->handle, names[i]) == NULL)
-      missing++;
-  if (missing != 0)
+  if (require_all(api->handle, names, sizeof names / sizeof names[0]) != 0)
     return -1;
   /* Function pointers from dlsym: the conversion POSIX guarantees works. */
   *(void **)&api->register_callbacks = dlsym(api->handle, "qemu_picsimlab_register_callbacks");
   *(void **)&api->init = dlsym(api->handle, "qemu_init");
   *(void **)&api->main_loop = dlsym(api->handle, "qemu_main_loop");
   *(void **)&api->cleanup = dlsym(api->handle, "qemu_cleanup");
+  *(void **)&api->glue.clock_get_ns = dlsym(api->handle, "qemu_clock_get_ns");
+  *(void **)&api->glue.timer_init_full = dlsym(api->handle, "timer_init_full");
+  *(void **)&api->glue.timer_mod_ns = dlsym(api->handle, "timer_mod_ns");
+  *(void **)&api->glue.uart_receive = dlsym(api->handle, "qemu_picsimlab_uart_receive");
   return 0;
 }
 
 static void usage(FILE *out) {
   fprintf(out, "usage: launcher --version [--lib PATH]\n"
-               "       launcher [--lib PATH] [--] <qemu arguments...>\n");
+               "       launcher [--lib PATH] [--modules N] [--] <qemu arguments...>\n");
+}
+
+/* True when the user already chose an -icount setting. */
+static int has_icount(int argc, char **argv, int first) {
+  for (int i = first; i < argc; i++)
+    if (strcmp(argv[i], "-icount") == 0)
+      return 1;
+  return 0;
 }
 
 int main(int argc, char **argv) {
   const char *library = getenv("SFEMU_QEMU_LIB");
   int want_version = 0;
   int first_qemu_arg = 1;
+  long module_count = 0;
 
   if (library == NULL || library[0] == '\0')
     library = DEFAULT_LIBRARY;
@@ -143,6 +173,13 @@ int main(int argc, char **argv) {
       want_version = 1;
     } else if (strcmp(arg, "--lib") == 0 && first_qemu_arg + 1 < argc) {
       library = argv[++first_qemu_arg];
+    } else if (strcmp(arg, "--modules") == 0 && first_qemu_arg + 1 < argc) {
+      char *end = NULL;
+      module_count = strtol(argv[++first_qemu_arg], &end, 10);
+      if (*end != '\0' || module_count < 1 || module_count > MAX_MODULES) {
+        fprintf(stderr, "launcher: --modules takes a count from 1 to %d\n", MAX_MODULES);
+        return 2;
+      }
     } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
       usage(stdout);
       return 0;
@@ -168,7 +205,7 @@ int main(int argc, char **argv) {
     return 2;
   }
 
-  static const callbacks_t callbacks = {
+  static const callbacks_t placeholder = {
       .picsimlab_write_pin = on_write_pin,
       .picsimlab_dir_pin = on_dir_pin,
       .picsimlab_i2c_event = on_i2c_event,
@@ -177,24 +214,40 @@ int main(int argc, char **argv) {
       .pinmap = empty_pinmap,
       .picsimlab_rmt_event = on_rmt_event,
   };
+  const callbacks_t *callbacks = &placeholder;
+  if (module_count > 0) {
+    if (sfemu_glue_start(&api.glue, (size_t)module_count) != 0) {
+      fprintf(stderr, "launcher: cannot start the bus attachment\n");
+      return 1;
+    }
+    callbacks = sfemu_glue_callbacks();
+  }
   /* The table must be registered before qemu_init builds the machine, since
    * the machine reads the pin map while it wires GPIOs. */
-  api.register_callbacks((void *)&callbacks);
+  api.register_callbacks((void *)callbacks);
 
-  /* QEMU's argv[0] names the system emulator; the rest is passed through. */
-  int qemu_argc = argc - first_qemu_arg + 1;
+  /* QEMU's argv[0] names the system emulator; the rest is passed through,
+   * followed by the virtual-clock setting when a bus is attached. */
+  int user_args = argc - first_qemu_arg;
+  int add_icount = module_count > 0 && !has_icount(argc, argv, first_qemu_arg);
+  int qemu_argc = 1 + user_args + (add_icount ? 2 : 0);
   char **qemu_argv = calloc((size_t)qemu_argc + 1, sizeof *qemu_argv);
   if (qemu_argv == NULL) {
     fprintf(stderr, "launcher: out of memory\n");
     return 1;
   }
   qemu_argv[0] = (char *)"qemu-system-xtensa";
-  for (int i = 1; i < qemu_argc; i++)
-    qemu_argv[i] = argv[first_qemu_arg + i - 1];
+  for (int i = 0; i < user_args; i++)
+    qemu_argv[1 + i] = argv[first_qemu_arg + i];
+  if (add_icount) {
+    qemu_argv[1 + user_args] = (char *)"-icount";
+    qemu_argv[2 + user_args] = (char *)"shift=3,sleep=off";
+  }
 
   api.init(qemu_argc, qemu_argv);
   int status = api.main_loop();
   api.cleanup(status);
   free(qemu_argv);
+  sfemu_glue_stop();
   return status;
 }
