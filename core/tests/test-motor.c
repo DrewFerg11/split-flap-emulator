@@ -161,6 +161,98 @@ static void test_brake_and_coast_stop_without_reversing(void) {
   }
 }
 
+/* The clamp holds for a step as long as the mechanical time constant: a
+ * strong brake at saturated speed must stop at zero, not jump through it. */
+static void test_large_step_brake_and_coast_clamp_to_rest(void) {
+  for (int bench = 0; bench < 2; bench++) {
+    for (int coast = 0; coast < 2; coast++) {
+      /* Without friction a coasting shaft never slows, so there is no zero to
+       * cross: coasting is only checked with the bench friction. */
+      if (coast && !bench) {
+        continue;
+      }
+      sfemu_motor_params params;
+      if (bench) {
+        sfemu_motor_params_default(&params);
+      } else {
+        frictionless_params(&params);
+      }
+      sfemu_motor motor;
+      TEST_CHECK(sfemu_motor_init(&motor, &params) == 0);
+      sfemu_motor_set_drive(&motor, 1.0);
+      step_for(&motor, 400000);
+      TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 100.0);
+
+      /* With bench friction a brake at saturated speed crosses zero within two
+       * seconds, short of the 2.6 s mechanical time constant; without friction
+       * it takes a step longer than the time constant. Friction alone, coasting,
+       * needs far longer still. */
+      vclock_time_t big_step = bench ? 2000000000LL : 5000000000LL;
+      if (coast) {
+        sfemu_motor_coast(&motor);
+        big_step = 100000000000LL;
+      } else {
+        sfemu_motor_brake(&motor);
+      }
+      sfemu_motor_step(&motor, big_step);
+      if (!TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0)) {
+        TEST_MSG("bench %d coast %d: speed %.9g", bench, coast, sfemu_motor_speed_rad_s(&motor));
+      }
+      /* And it stays at rest on the next step. */
+      sfemu_motor_step(&motor, big_step);
+      TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0);
+    }
+  }
+}
+
+static void test_non_finite_duty_cannot_poison_the_state(void) {
+  sfemu_motor_params params;
+  sfemu_motor_params_default(&params);
+  sfemu_motor motor;
+  TEST_CHECK(sfemu_motor_init(&motor, &params) == 0);
+
+  sfemu_motor_set_drive(&motor, NAN);
+  TEST_CHECK(motor.drive_duty == 0.0);
+  step_for(&motor, 100);
+  TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0);
+  TEST_CHECK(sfemu_motor_angle_rad(&motor) == 0.0);
+
+  sfemu_motor_set_drive(&motor, INFINITY);
+  TEST_CHECK(motor.drive_duty == 1.0);
+  sfemu_motor_set_drive(&motor, -INFINITY);
+  TEST_CHECK(motor.drive_duty == 0.0);
+}
+
+static void test_invalid_parameters_leave_the_motor_inert(void) {
+  sfemu_motor_params good;
+  sfemu_motor_params_default(&good);
+  TEST_CHECK(sfemu_motor_params_valid(&good));
+
+  sfemu_motor_params bad[5];
+  for (int i = 0; i < 5; i++) {
+    bad[i] = good;
+  }
+  bad[0].winding_ohms = NAN;
+  bad[1].winding_ohms = 0.0;
+  bad[2].static_friction_nm = -0.001;
+  bad[3].supply_volts = INFINITY;
+  bad[4].rotor_inertia_kgm2 = 0.0;
+  bad[4].drum_inertia_kgm2 = 0.0;
+
+  for (int i = 0; i < 5; i++) {
+    TEST_CHECK(!sfemu_motor_params_valid(&bad[i]));
+    sfemu_motor motor;
+    TEST_CHECK(sfemu_motor_init(&motor, &bad[i]) == -1);
+    TEST_CHECK(!motor.valid);
+    sfemu_motor_set_drive(&motor, 1.0);
+    step_for(&motor, 1000);
+    /* Inert: nothing moves, and nothing became NaN. */
+    TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0);
+    TEST_CHECK(sfemu_motor_angle_rad(&motor) == 0.0);
+    TEST_CHECK(sfemu_motor_current_amps(&motor) == 0.0);
+  }
+}
+
 static void test_coast_overshoots_brake(void) {
   sfemu_motor_params params;
   frictionless_params(&params);
@@ -211,5 +303,8 @@ TEST_LIST = {
     {"duty maps to terminal voltage", test_duty_maps_to_terminal_voltage},
     {"brake shorts and decays analytically", test_brake_shorts_and_decays_analytically},
     {"brake and coast stop without reversing", test_brake_and_coast_stop_without_reversing},
+    {"large step brake and coast clamp to rest", test_large_step_brake_and_coast_clamp_to_rest},
+    {"non finite duty cannot poison the state", test_non_finite_duty_cannot_poison_the_state},
+    {"invalid parameters leave the motor inert", test_invalid_parameters_leave_the_motor_inert},
     {"coast overshoots brake", test_coast_overshoots_brake},
     {NULL, NULL}};

@@ -14,9 +14,10 @@
  * Static friction makes the start-up threshold emerge: below the break-away
  * torque the motor stays at rest, which reproduces the bench behaviour
  * (about a quarter duty did not start from rest, half duty did). Kinetic
- * friction acts while turning. A braking speed that crosses zero clamps to
- * rest - a small drive below break-away leaves it there; a strong one
- * continues in the new direction on the next step.
+ * friction acts while turning. A step that would carry the speed through zero
+ * clamps to rest, however long the step; whether the drive then breaks away
+ * the other way is decided by the next step, at zero speed, against the
+ * static friction.
  *
  * Everything is deterministic: fixed inputs, one step function, no hidden
  * state beyond speed and angle.
@@ -63,15 +64,26 @@ typedef struct sfemu_motor {
   double speed_rad_s;
   /* Last computed current, in amps (zero while coasting). */
   double current_amps;
+  /* False for a motor whose parameters failed validation: it is inert. */
+  bool valid;
 } sfemu_motor;
 
 /* The bench defaults: 12 V rail, and a break-away friction tuned so that a
  * quarter duty does not start from rest while half duty does. */
 void sfemu_motor_params_default(sfemu_motor_params *params);
 
-void sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params);
+/* Whether a parameter set is usable: every number finite, a supply and
+ * friction terms that are not negative, a positive winding resistance and a
+ * positive total inertia. */
+int sfemu_motor_params_valid(const sfemu_motor_params *params);
 
-/* Set slow-decay PWM drive with a duty in [0, 1] (values clamp). */
+/* Start a motor at rest, coasting. Returns 0, or -1 when the parameters fail
+ * sfemu_motor_params_valid; the motor is then inert (stepping does nothing and
+ * its state stays zero) rather than carrying a bad number into the physics. */
+int sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params);
+
+/* Set slow-decay PWM drive with a duty in [0, 1] (values clamp; a negative or
+ * non-finite duty is treated as zero). */
 void sfemu_motor_set_drive(sfemu_motor *motor, double duty);
 
 /* Short the winding (dynamic brake). */

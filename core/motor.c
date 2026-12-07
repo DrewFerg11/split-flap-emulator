@@ -29,16 +29,42 @@ static double friction_torque(const sfemu_motor *motor, double speed) {
   return 0.0;
 }
 
-void sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params) {
+int sfemu_motor_params_valid(const sfemu_motor_params *params) {
+  const double all[] = {params->supply_volts,        params->winding_ohms,
+                        params->back_emf_vs_rad,     params->rotor_inertia_kgm2,
+                        params->drum_inertia_kgm2,   params->static_friction_nm,
+                        params->kinetic_friction_nm, params->viscous_nm_s_rad};
+  for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+    if (!isfinite(all[i])) {
+      return 0;
+    }
+  }
+  return params->supply_volts >= 0.0 && params->winding_ohms > 0.0 &&
+         params->back_emf_vs_rad >= 0.0 && params->rotor_inertia_kgm2 >= 0.0 &&
+         params->drum_inertia_kgm2 >= 0.0 &&
+         params->rotor_inertia_kgm2 + params->drum_inertia_kgm2 > 0.0 &&
+         params->static_friction_nm >= 0.0 && params->kinetic_friction_nm >= 0.0 &&
+         params->viscous_nm_s_rad >= 0.0;
+}
+
+int sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params) {
   memset(motor, 0, sizeof(*motor));
-  motor->params = *params;
   motor->mode = SFEMU_MOTOR_COAST;
-  motor->drive_duty = 0.0;
+  if (!sfemu_motor_params_valid(params)) {
+    /* A motor with unusable numbers stays inert: stepping it does nothing,
+     * so a bad parameter cannot spread NaN into speed and angle. */
+    return -1;
+  }
+  motor->params = *params;
+  motor->valid = true;
+  return 0;
 }
 
 void sfemu_motor_set_drive(sfemu_motor *motor, double duty) {
   motor->mode = SFEMU_MOTOR_DRIVE;
-  if (duty < 0.0) {
+  /* Written so a NaN fails the comparison and lands on zero, instead of
+   * slipping past both clamps and poisoning every later step. */
+  if (!(duty >= 0.0)) {
     duty = 0.0;
   }
   if (duty > 1.0) {
@@ -59,6 +85,9 @@ double sfemu_motor_terminal_volts(const sfemu_motor *motor) {
 }
 
 void sfemu_motor_step(sfemu_motor *motor, vclock_time_t dt_ns) {
+  if (!motor->valid) {
+    return;
+  }
   const sfemu_motor_params *p = &motor->params;
   const double dt = (double)dt_ns * 1e-9;
   if (dt <= 0.0) {
@@ -94,21 +123,15 @@ void sfemu_motor_step(sfemu_motor *motor, vclock_time_t dt_ns) {
   const double old_speed = motor->speed_rad_s;
   double new_speed = old_speed + angular_acceleration * dt;
 
-  /* Braking or friction that would carry the speed through zero leaves the
-   * shaft at rest, unless the drive torque points the new way with more than
-   * break-away torque. Braking opposes the motion, so while the shaft turns
-   * forward its torque is negative: the condition is on the torque not
-   * exceeding break-away in the new direction, not on its sign. */
-  if (old_speed > 0.0 && new_speed <= 0.0) {
-    const double drive_now = motor->mode == SFEMU_MOTOR_COAST ? 0.0 : drive_torque;
-    if (drive_now >= -p->static_friction_nm) {
-      new_speed = 0.0;
-    }
-  } else if (old_speed < 0.0 && new_speed >= 0.0) {
-    const double drive_now = motor->mode == SFEMU_MOTOR_COAST ? 0.0 : drive_torque;
-    if (drive_now <= p->static_friction_nm) {
-      new_speed = 0.0;
-    }
+  /* A step that would carry the speed through zero leaves the shaft at rest,
+   * whatever the torque and however long the step: the linear step cannot
+   * know where inside it the speed reached zero, so it stops there. Whether
+   * the drive then breaks away in the other direction is decided by the next
+   * step, at speed zero, against the static friction. Clamping on the sign
+   * change alone (rather than on the torque) is what keeps this true for a
+   * large step, where a strong brake would otherwise jump straight through. */
+  if ((old_speed > 0.0 && new_speed <= 0.0) || (old_speed < 0.0 && new_speed >= 0.0)) {
+    new_speed = 0.0;
   }
 
   /* Trapezoidal angle integration over the step. */
