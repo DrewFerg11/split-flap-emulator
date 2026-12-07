@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 
-#define SFEMU_QEMU_ABI_VERSION 1
+#define SFEMU_QEMU_ABI_VERSION 2
 
 /* SFEMU-ABI-BEGIN */
 typedef struct {

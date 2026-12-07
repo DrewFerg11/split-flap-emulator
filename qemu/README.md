@@ -83,3 +83,56 @@ The boot test (`tests/test_qemu_boot.py`) starts the launcher on the
 sends `?` and checks the help text. It runs only when `SFEMU_QEMU_LAUNCHER`,
 `SFEMU_QEMU_LIB`, `SFEMU_QEMU_SRC` and `SFEMU_FLASH_IMAGE` name the pieces;
 `CI / QEMU` builds them and sets those variables.
+
+## Bus attachment
+
+With `--modules N` the launcher attaches the controller's bus to the bus model
+inside the launcher process and answers it with `N` stand-in modules:
+
+```
+launcher --lib build/qemu/lib/libqemu-xtensa.so --modules 3 -- -M esp32-picsimlab ...
+```
+
+The attachment (`attach.c`) is independent of QEMU and is tested on a fake
+clock; `glue.c` supplies QEMU's virtual clock and timers.
+
+- **Wiring.** UART2 is the bus (GPIO16 receive, GPIO17 transmit). Driver-enable
+  (GPIO4) and the ENUM head (GPIO18) are observed through the pin-write callback;
+  the pin map handed to QEMU is `{2, 4, 18}`, so pins 1 and 2 are those two.
+- **Time.** The launcher adds `-icount shift=3,sleep=off` (unless `-icount` is
+  already given), so virtual time follows executed instructions and a replay of
+  the same guest is identical. Events are stamped with
+  `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)`.
+- **Transmit.** The emulated UART drains its FIFO at one instant, so every byte
+  of a frame arrives at the same virtual time. Each is queued on the bus at that
+  time and the bus re-serialises them at 40 microseconds per byte.
+- **Receive.** A virtual-clock timer settles the bus one byte time at a time
+  while anything is in flight, and injects each received byte with
+  `qemu_picsimlab_uart_receive` once its stop bit has ended, so injection is
+  paced at the wire rate and is at most one byte time (40 microseconds) late.
+  The guest's UART FIFO (128 bytes) is the guest's own: a driver that does not
+  drain it in time loses bytes as it would on hardware.
+- **Stand-in modules.** `stub-modules.cpp` speaks the bus protocol of the pinned
+  firmware (`shared/sfbus.h`, parsed with its own parser) and nothing more: ENUM
+  discovery, assignment and advance, ping, and a fixed status. Replies start
+  500 microseconds after the command, and discovery replies wait a further
+  `slot * 2000` microseconds, as the module firmware does. They have no
+  mechanics; the physical model arrives with the native modules (P8.4).
+
+### Known limit: driver-enable dropped too early
+
+Because transmit is instantaneous in the guest, the firmware's `flush()` returns
+at once and it drops driver-enable at the instant it queued the frame, long
+before the bytes would have left a real wire. The attachment applies a falling
+edge only after the last queued byte has ended (and a rising edge that arrives
+first cancels it). A controller that drops driver-enable *too early* on real
+hardware, clipping its own frame, therefore cannot be detected in QEMU mode.
+Native mode, where `flush()` blocks virtual time for the frame's duration, is
+where that fault is caught.
+
+### Pins and the timer
+
+`timer_init_full` is initialised on first use, not at start: QEMU creates its
+clock lists inside `qemu_init`, and a timer initialised earlier is bound to no
+list. The launcher provides the timer's storage, so `QEMUTimer`'s layout is part
+of the recorded ABI (`abi.json`, version 2).
