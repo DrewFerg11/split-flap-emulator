@@ -359,7 +359,145 @@ static void test_a_scripted_exchange_replays_identically(void) {
   TEST_CHECK(logs_equal(&first, &second));
 }
 
+static void test_receive_ring_overflows_and_wraps(void) {
+  sfemu_bus bus;
+  TEST_ASSERT(sfemu_bus_init(&bus, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  int source = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int receiver = sfemu_bus_attach(&bus, NULL, NULL, false);
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, source, true, 0) == 0);
+  uint8_t frame[SFEMU_BUS_RX_CAPACITY + 1];
+  for (size_t i = 0; i < sizeof(frame); i++) {
+    frame[i] = (uint8_t)i;
+  }
+  TEST_ASSERT(sfemu_bus_send_frame(&bus, source, frame, sizeof(frame), 0) == 0);
+  vclock_time_t end = (vclock_time_t)sizeof(frame) * BYTE_NS;
+  TEST_CHECK(sfemu_bus_advance(&bus, end) == sizeof(frame));
+
+  sfemu_bus_rx_stats stats;
+  TEST_ASSERT(sfemu_bus_get_rx_stats(&bus, receiver, &stats) == 0);
+  TEST_CHECK(stats.overruns == 1);
+  TEST_CHECK(stats.framing_errors == 0);
+  sfemu_bus_rx_byte byte;
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &byte) == 1);
+  TEST_CHECK(byte.wire.start == 0);
+  TEST_CHECK(byte.wire.value == 0);
+
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0x42, end) == 0);
+  TEST_CHECK(sfemu_bus_advance(&bus, end + BYTE_NS) == 1);
+  for (size_t i = 1; i < SFEMU_BUS_RX_CAPACITY; i++) {
+    TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &byte) == 1);
+    TEST_CHECK(byte.wire.value == (uint8_t)i);
+  }
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &byte) == 1);
+  TEST_CHECK(byte.wire.start == end);
+  TEST_CHECK(byte.wire.value == 0x42);
+  TEST_CHECK(sfemu_bus_receive(&bus, receiver, &byte) == 0);
+  TEST_CHECK(sfemu_bus_receive(&bus, source, &byte) == 0);
+  sfemu_bus_free(&bus);
+}
+
+static void test_wrong_baud_is_a_receive_error(void) {
+  sfemu_bus bus;
+  TEST_ASSERT(sfemu_bus_init(&bus, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  int source = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int receiver = sfemu_bus_attach(&bus, NULL, NULL, false);
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, source, true, 0) == 0);
+  TEST_ASSERT(sfemu_bus_set_rx_baud(&bus, receiver, 115200) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0x55, 0) == 0);
+  TEST_CHECK(sfemu_bus_advance(&bus, BYTE_NS) == 1);
+  TEST_ASSERT(sfemu_bus_set_rx_baud(&bus, receiver, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0x55, BYTE_NS) == 0);
+  TEST_CHECK(sfemu_bus_advance(&bus, 2 * BYTE_NS) == 1);
+
+  sfemu_bus_rx_byte byte;
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &byte) == 1);
+  TEST_CHECK(byte.framing_error);
+  TEST_CHECK(byte.wire.value != 0x55);
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &byte) == 1);
+  TEST_CHECK(!byte.framing_error);
+  TEST_CHECK(byte.wire.value == 0x55);
+  sfemu_bus_rx_stats stats;
+  TEST_ASSERT(sfemu_bus_get_rx_stats(&bus, receiver, &stats) == 0);
+  TEST_CHECK(stats.framing_errors == 1);
+  sfemu_bus_free(&bus);
+}
+
+static void test_noise_can_override_a_directed_link(void) {
+  sfemu_bus bus;
+  TEST_ASSERT(sfemu_bus_init(&bus, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  int source = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int other = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int receiver = sfemu_bus_attach(&bus, NULL, NULL, false);
+  bus_log observer = {{{0}}, 0};
+  int bystander = sfemu_bus_attach(&bus, record, &observer, false);
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, source, true, 0) == 0);
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, other, true, 0) == 0);
+  const sfemu_bus_noise drop = {.drop_ppm = SFEMU_BUS_NOISE_SCALE};
+  const sfemu_bus_noise alter = {.duplicate_ppm = SFEMU_BUS_NOISE_SCALE,
+                                 .bit_flip_ppm = SFEMU_BUS_NOISE_SCALE};
+  TEST_ASSERT(sfemu_bus_set_noise(&bus, 23, &drop) == 0);
+  TEST_ASSERT(sfemu_bus_set_link_noise(&bus, source, receiver, &alter) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0, 0) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, other, 0, BYTE_NS) == 0);
+  TEST_CHECK(sfemu_bus_advance(&bus, 2 * BYTE_NS) == 2);
+
+  sfemu_bus_rx_byte first;
+  sfemu_bus_rx_byte second;
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &first) == 1);
+  TEST_ASSERT(sfemu_bus_receive(&bus, receiver, &second) == 1);
+  TEST_CHECK(first.wire.value != 0);
+  TEST_CHECK((first.wire.value & (first.wire.value - 1)) == 0);
+  TEST_CHECK(second.wire.value == first.wire.value);
+  TEST_CHECK(second.wire.start == first.wire.start);
+  TEST_CHECK(sfemu_bus_receive(&bus, receiver, &second) == 0);
+  TEST_CHECK(sfemu_bus_receive(&bus, bystander, &second) == 0);
+  TEST_CHECK(observer.count == 2);
+  TEST_CHECK(observer.items[0].value == 0);
+
+  TEST_ASSERT(sfemu_bus_set_link_noise(&bus, source, receiver, NULL) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0, 2 * BYTE_NS) == 0);
+  TEST_CHECK(sfemu_bus_advance(&bus, 3 * BYTE_NS) == 1);
+  TEST_CHECK(sfemu_bus_receive(&bus, receiver, &second) == 0);
+  sfemu_bus_free(&bus);
+}
+
+static void collect_noise(uint32_t seed, int trace[64]) {
+  sfemu_bus bus;
+  TEST_ASSERT(sfemu_bus_init(&bus, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  int source = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int receiver = sfemu_bus_attach(&bus, NULL, NULL, false);
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, source, true, 0) == 0);
+  const sfemu_bus_noise noise = {.drop_ppm = 400000, .bit_flip_ppm = 600000};
+  TEST_ASSERT(sfemu_bus_set_noise(&bus, seed, &noise) == 0);
+  for (int i = 0; i < 64; i++) {
+    TEST_ASSERT(sfemu_bus_send_byte(&bus, source, 0, i * BYTE_NS) == 0);
+    TEST_CHECK(sfemu_bus_advance(&bus, (i + 1) * BYTE_NS) == 1);
+    sfemu_bus_rx_byte byte;
+    trace[i] = sfemu_bus_receive(&bus, receiver, &byte) == 1 ? byte.wire.value : -1;
+  }
+  sfemu_bus_free(&bus);
+}
+
+static void test_noise_replays_from_the_seed(void) {
+  int first[64] = {0};
+  int replay[64] = {0};
+  int other[64] = {0};
+  collect_noise(31, first);
+  collect_noise(31, replay);
+  collect_noise(32, other);
+  bool differs = false;
+  for (int i = 0; i < 64; i++) {
+    TEST_CHECK(first[i] == replay[i]);
+    differs = differs || first[i] != other[i];
+  }
+  TEST_CHECK(differs);
+}
+
 TEST_LIST = {
+    {"receive ring overflows and wraps", test_receive_ring_overflows_and_wraps},
+    {"wrong baud is a receive error", test_wrong_baud_is_a_receive_error},
+    {"noise can override a directed link", test_noise_can_override_a_directed_link},
+    {"noise replays from the seed", test_noise_replays_from_the_seed},
     {"byte time follows the baud rate", test_byte_time_follows_the_baud_rate},
     {"a byte reaches every listener with wire timestamps",
      test_a_byte_reaches_every_listener_with_its_wire_timestamps},

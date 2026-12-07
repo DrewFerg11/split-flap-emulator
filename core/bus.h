@@ -40,8 +40,8 @@
  * A node's own bytes never overlap: a byte starts at the requested time or as
  * soon as the node's previous byte has ended, whichever is later.
  *
- * Receive buffers, overruns and the noise hooks are the next layer (P4.2);
- * this layer delivers what is on the wire.
+ * Each node has a receive FIFO with UART error counters and deterministic
+ * noise hooks (P4.2). Wire observers still see the settled on-wire bytes.
  */
 
 #ifndef SFEMU_BUS_H
@@ -51,12 +51,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rng.h"
 #include "vclock.h"
 
 /* The bus's line rate: 250 kbps. */
 #define SFEMU_BUS_DEFAULT_BAUD 250000u
 /* 8N1: a start bit, eight data bits and a stop bit. */
 #define SFEMU_BUS_BITS_PER_BYTE 10
+#define SFEMU_BUS_RX_CAPACITY 256u
+#define SFEMU_BUS_NOISE_SCALE 1000000u
 
 /* One byte as the listeners see it. */
 typedef struct sfemu_bus_byte {
@@ -69,6 +72,30 @@ typedef struct sfemu_bus_byte {
   /* True when this byte is the corrupted result of overlapping drivers. */
   bool collision;
 } sfemu_bus_byte;
+
+typedef struct sfemu_bus_rx_byte {
+  sfemu_bus_byte wire;
+  bool framing_error;
+} sfemu_bus_rx_byte;
+
+typedef struct sfemu_bus_rx_stats {
+  uint64_t overruns;
+  uint64_t framing_errors;
+} sfemu_bus_rx_stats;
+
+/* Independent probabilities in parts per million. */
+typedef struct sfemu_bus_noise {
+  uint32_t drop_ppm;
+  uint32_t duplicate_ppm;
+  uint32_t bit_flip_ppm;
+} sfemu_bus_noise;
+
+typedef struct sfemu_bus_noise_link {
+  int source;
+  int receiver;
+  sfemu_bus_noise noise;
+  sfemu_rng rng;
+} sfemu_bus_noise_link;
 
 /* Called once per delivered byte, from sfemu_bus_advance. A listener must
  * not call back into the bus: queue its answer and send it after the advance
@@ -84,6 +111,12 @@ typedef struct sfemu_bus_node {
   sfemu_bus_listener listener;
   void *context;
   bool hears_own;
+  uint32_t rx_baud;
+  sfemu_bus_rx_byte rx[SFEMU_BUS_RX_CAPACITY];
+  size_t rx_head;
+  size_t rx_count;
+  sfemu_bus_rx_stats rx_stats;
+  sfemu_rng rx_noise_rng;
   /* The earliest time this node's next byte may start. */
   vclock_time_t next_free;
   /* The history of driver-enable changes, oldest first; disabled at start. */
@@ -110,6 +143,11 @@ typedef struct sfemu_bus_stats {
 } sfemu_bus_stats;
 
 typedef struct sfemu_bus {
+  uint32_t baud;
+  uint32_t noise_seed;
+  sfemu_bus_noise noise;
+  sfemu_bus_noise_link *noise_links;
+  size_t noise_link_count;
   vclock_time_t byte_ns;
   sfemu_bus_node *nodes;
   size_t node_count;
@@ -138,6 +176,21 @@ vclock_time_t sfemu_bus_byte_ns(const sfemu_bus *bus);
  * talk. The listener may be NULL for a node that only transmits. Returns the
  * node's number (stable, in attach order), or -1 on allocation failure. */
 int sfemu_bus_attach(sfemu_bus *bus, sfemu_bus_listener listener, void *context, bool hears_own);
+
+/* Read the oldest received byte. Returns 1 for a byte, 0 if empty, or -1
+ * for an unknown node. A full ring drops the incoming byte. */
+int sfemu_bus_receive(sfemu_bus *bus, int node, sfemu_bus_rx_byte *byte);
+int sfemu_bus_get_rx_stats(const sfemu_bus *bus, int node, sfemu_bus_rx_stats *stats);
+
+/* Change the receiver baud. A mismatch produces garbage and a framing error. */
+int sfemu_bus_set_rx_baud(sfemu_bus *bus, int node, uint32_t baud);
+
+/* Set global RX noise and reseed all RX noise streams. Link settings
+ * override global rates for that directed source/receiver pair. A NULL link
+ * setting removes the override. Rates must be within SFEMU_BUS_NOISE_SCALE. */
+int sfemu_bus_set_noise(sfemu_bus *bus, uint32_t seed, const sfemu_bus_noise *noise);
+int sfemu_bus_set_link_noise(sfemu_bus *bus, int source, int receiver,
+                             const sfemu_bus_noise *noise);
 
 /* Enable or disable a node's driver from time `at` on. Changes must come in
  * time order per node and not before the settled horizon. Returns 0, or -1
