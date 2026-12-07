@@ -1,0 +1,68 @@
+# Build the pinned QEMU library and check the launcher against it (plan P8.1).
+# The build takes long, so its result is cached under a key made from the
+# files that decide what it produces; a run that finds the cache only loads
+# the library and runs the checks. The weekly run rebuilds from scratch (no
+# cache restore) to catch toolchain drift in the development image.
+name: CI / QEMU Build
+
+on:
+  pull_request:
+    paths:
+      - "qemu/**"
+      - "tools/check_qemu_abi.py"
+      - "Dockerfile.dev"
+      - ".github/workflows/ci-qemu-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "qemu/**"
+      - "tools/check_qemu_abi.py"
+      - "Dockerfile.dev"
+      - ".github/workflows/ci-qemu-build.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+
+concurrency:
+  group: ci-qemu-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-build:
+    name: build and check the QEMU library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Cached: the built library and the verified source tree it was linked
+      # from. The key covers the pin, the build script, the image that
+      # supplies the toolchain and the ABI record, so any of them changing
+      # forces a rebuild.
+      - id: cache
+        if: github.event_name != 'schedule'
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: build/qemu
+          key: qemu-${{ runner.os }}-${{ hashFiles('qemu/qemu.json', 'qemu/build.sh', 'qemu/abi.json', 'Dockerfile.dev') }}
+      - name: Build the library in the development container
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash tools/dev.sh bash qemu/build.sh
+      - name: Check the callback ABI against the library
+        run: |
+          bash tools/dev.sh python3 tools/check_qemu_abi.py \
+            --source build/qemu/src --library build/qemu/lib/libqemu-xtensa.so
+      # The launcher's `--version` must load the real library and find every
+      # export in the ABI record; configuring with SFEMU_QEMU_LIB set adds
+      # that test to ctest.
+      - name: Run the launcher tests against the real library
+        run: |
+          bash tools/dev.sh bash -c '
+            set -euo pipefail
+            cd /workspace
+            export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
+            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/release --target sfemu-qemu-launcher fake-qemu
+            ctest --test-dir build/release -R launcher --output-on-failure
+          '
