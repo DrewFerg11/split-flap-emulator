@@ -17,6 +17,7 @@ add_library(sfemu_core STATIC
     drum.c
     current.c
     module.c
+    bus.c
 )
 target_include_directories(sfemu_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -78,6 +79,10 @@ sfemu_add_c_test(test-module tests/test-module.c)
 # counts per revolution, flap alignment, determinism, and property checks
 # (plan phase P3.5).
 sfemu_add_c_test(test-model-verification tests/test-model-verification.c)
+
+# The RS-485 bus: byte timing, half duplex, driver gating, collisions and
+# whole-frame re-serialisation (plan phase P4.1).
+sfemu_add_c_test(test-bus tests/test-bus.c)
 
 # The lockstep cost spike (plan phase P2.4): an on-demand measurement
 # executable, deliberately not a ctest suite - it runs tens of seconds at the
