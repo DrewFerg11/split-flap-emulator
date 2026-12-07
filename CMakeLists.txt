@@ -4,7 +4,7 @@
 # sanitizer builds here, in the development container and in CI are one
 # documented command each.
 cmake_minimum_required(VERSION 3.28)
-project(split_flap_emulator LANGUAGES C)
+project(split_flap_emulator LANGUAGES C CXX)
 
 # Strict C11 with no extensions, across gcc and clang.
 set(CMAKE_C_STANDARD 11)

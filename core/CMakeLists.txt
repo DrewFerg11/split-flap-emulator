@@ -18,6 +18,7 @@ add_library(sfemu_core STATIC
     current.c
     module.c
     bus.c
+    enum-chain.c
 )
 target_include_directories(sfemu_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -83,6 +84,24 @@ sfemu_add_c_test(test-model-verification tests/test-model-verification.c)
 # The RS-485 bus: byte timing, half duplex, driver gating, collisions and
 # whole-frame re-serialisation (plan phase P4.1).
 sfemu_add_c_test(test-bus tests/test-bus.c)
+
+# P4.3/P4.4 exercise the pinned protocol in a native C++ test.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(firmware_cache "${PROJECT_BINARY_DIR}/firmware")
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/fetch_firmware.py"
+            --pin "${PROJECT_SOURCE_DIR}/firmware.json" --cache-dir "${firmware_cache}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/firmware.json"
+    "${PROJECT_SOURCE_DIR}/tools/fetch_firmware.py"
+)
+sfemu_add_c_test(test-enum-protocol tests/test-enum-protocol.cpp)
+target_include_directories(test-enum-protocol PRIVATE "${firmware_cache}/firmware/shared")
+set_target_properties(test-enum-protocol PROPERTIES
+    CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+)
 
 # The lockstep cost spike (plan phase P2.4): an on-demand measurement
 # executable, deliberately not a ctest suite - it runs tens of seconds at the

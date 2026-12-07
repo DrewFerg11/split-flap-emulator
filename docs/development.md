@@ -65,6 +65,15 @@ override that.
   with the implementation plan's phase P6. The CLI currently supports
   `--version` only.
 
+## Native core and ENUM protocol tests
+
+Run `cmake --preset asan-ubsan`, `cmake --build --preset asan-ubsan` and
+`ctest --preset asan-ubsan` inside the container. Configuration fetches the
+commit in `firmware.json` into the preset's build directory. The ENUM
+protocol suite compiles the pinned `sfbus.h` directly. A new build directory
+needs network access for the fetch. Later configurations reuse the verified
+checkout.
+
 ## PlatformIO
 
 The container includes the `pio` tool for the firmware fetch and build steps
