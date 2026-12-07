@@ -109,7 +109,7 @@ static void test_slip_scales_counts_per_drum_revolution(void) {
   TEST_ASSERT(sfemu_module_init(&module, &truth) == 0);
   homing_t homing;
   collect_home_edges(&module, 0.8, &homing);
-  TEST_CHECK(homing.found == EDGES);
+  TEST_ASSERT(homing.found == EDGES);
 
   double expected = (double)truth.drum.counts_per_revolution / 0.8;
   double seen = counts_per_revolution_seen(&homing);
