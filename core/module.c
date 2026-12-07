@@ -90,6 +90,9 @@ int sfemu_module_desc_validate(const sfemu_module_desc *desc) {
       !(desc->motor.supply_volts > 0.0)) {
     return -1;
   }
+  if (!sfemu_current_params_valid(&desc->current)) {
+    return -1;
+  }
   if (!fraction_ok(desc->variation.winding_ohms_fraction) ||
       !fraction_ok(desc->variation.back_emf_fraction) ||
       !fraction_ok(desc->variation.friction_fraction) ||

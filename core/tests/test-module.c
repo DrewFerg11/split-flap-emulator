@@ -134,6 +134,10 @@ static void test_invalid_descriptions_are_rejected(void) {
   sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
   desc.motor.winding_ohms = 0.0;
   TEST_CHECK(sfemu_module_desc_validate(&desc) == -1);
+
+  sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
+  desc.current.adc_bits = 17;
+  TEST_CHECK(sfemu_module_realize(&truth, &desc, 1u, 0) == -1);
 }
 
 /* The acceptance test: whatever the firmware does, the true values stay. */
