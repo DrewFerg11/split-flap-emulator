@@ -63,7 +63,6 @@ static void test_hall_low_with_magnet_and_two_edges_per_turn(void) {
   int changes = 0;
   bool previous = sfemu_drum_hall_low(&drum);
   bool saw_low = previous;
-  const double per_flap = TWO_PI / (double)params.flaps;
   for (int step = 1; step <= 2000; step++) {
     sfemu_drum_follow(&drum, TWO_PI * (double)step / 2000.0);
     bool level = sfemu_drum_hall_low(&drum);
@@ -86,7 +85,6 @@ static void test_hall_low_with_magnet_and_two_edges_per_turn(void) {
     }
   }
   TEST_CHECK(mostly_high);
-  (void)per_flap;
 }
 
 static void test_flap_follows_true_angle(void) {
@@ -116,26 +114,25 @@ static void test_backlash_hides_reversal_from_the_drum(void) {
   sfemu_drum drum;
   sfemu_drum_init(&drum, &params);
 
-  const double lash = DEG(params.backlash_deg);
   sfemu_drum_follow(&drum, 0.0);
-  sfemu_drum_follow(&drum, DEG(30.0));
+  sfemu_drum_follow(&drum, DEG(5.2));
   const bool hall_out = sfemu_drum_hall_low(&drum);
   const int32_t flap_before = sfemu_drum_flap_index(&drum);
+  TEST_CHECK(flap_before == 1);
   const int32_t count_at_turnaround = sfemu_drum_encoder_count(&drum);
 
   /* Reverse by less than the lash: the encoder sees it, the drum does not
      move at all - the firmware-visible hall and flap stay put while the
      count rewinds, which is the hidden mechanics working as designed. */
-  sfemu_drum_follow(&drum, DEG(30.0) - lash * 0.5);
+  sfemu_drum_follow(&drum, DEG(4.8));
   TEST_CHECK(sfemu_drum_encoder_count(&drum) < count_at_turnaround);
   TEST_CHECK(sfemu_drum_hall_low(&drum) == hall_out);
   TEST_CHECK(sfemu_drum_flap_index(&drum) == flap_before);
 
-  /* Reversing well past the lash drags the drum back: flap 4's window at
-     30 degrees gives way to the flap at 5 degrees. */
-  sfemu_drum_follow(&drum, DEG(5.0));
+  /* Further reverse travel takes up the lash and exposes flap zero. */
+  sfemu_drum_follow(&drum, DEG(4.5));
   TEST_CHECK(sfemu_drum_encoder_count(&drum) < count_at_turnaround);
-  TEST_CHECK(sfemu_drum_flap_index(&drum) != flap_before);
+  TEST_CHECK(sfemu_drum_flap_index(&drum) == 0);
 }
 
 static void test_slip_scales_drum_rotation(void) {

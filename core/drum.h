@@ -6,17 +6,16 @@
  * stays here, hidden behind those three reads.
  *
  * The encoder sits on the motor shaft, so its count tracks the shaft exactly
- * through quadrature with both edges counted (four counts per A/B state
- * change): counts_per_revolution of shaft rotation, signed by the configured
- * direction. The hall sensor and the flaps sit on the drum, coupled through
- * the gear train, so they follow the drum angle - the shaft angle minus the
+ * through quadrature with both edges counted (four counts per A/B cycle): counts_per_revolution of
+ * shaft rotation, signed by the configured direction. The hall sensor and the flaps sit on the
+ * drum, coupled through the gear train, so they follow the drum angle - the shaft angle minus the
  * backlash still to transfer, times the slip ratio. A re-exec or power cycle
  * does not touch any of this: physical state stays with the model.
  *
  * The hall reads LOW while its magnet is in front of it. The magnet passes
  * once per drum revolution, so the firmware sees two hall edges per
- * revolution, with the falling edge sitting hall_offset degrees before flap
- * zero's center.
+ * revolution, with the falling edge at hall_edge_to_flap0_deg relative to
+ * flap zero's center.
  */
 
 #ifndef SFEMU_DRUM_H
@@ -28,16 +27,16 @@
 #include "motor.h"
 
 typedef struct sfemu_drum_params {
-  /* Encoder counts (both quadrature edges) per drum revolution. */
+  /* Encoder counts (both quadrature edges) per shaft revolution (nominal drum turn). */
   int32_t counts_per_revolution;
   /* Flaps mounted on the drum. */
   int32_t flaps;
-  /* Degrees of drum rotation from the magnet's falling (approaching) edge
-   * to flap zero's center. */
+  /* Signed angle of the magnet window's falling edge relative to flap zero's
+   * center, in degrees. Negative angles reach the edge before flap zero. */
   double hall_edge_to_flap0_deg;
   /* Width of the magnet window, in degrees of drum rotation. */
   double hall_magnet_width_deg;
-  /* Gear-train backlash, in degrees of shaft rotation the drum ignores. */
+  /* Total shaft travel absorbed after reversing from gear contact, in degrees. */
   double backlash_deg;
   /* Drum rotation per shaft rotation (1.0 = nothing slips). */
   double slip_ratio;
@@ -50,11 +49,10 @@ typedef struct sfemu_drum {
   sfemu_drum_params params;
   /* True mechanics, never exposed to the firmware. */
   double shaft_angle_rad; /* motor shaft, cumulative */
-  double lash_center_rad; /* shaft angle drum contact started from */
+  double lash_center_rad; /* shaft-equivalent drum position before slip */
   double drum_angle_rad;  /* drum angle after backlash and slip */
   /* Firmware-visible state. */
   int32_t encoder_count;
-  bool hall_low; /* magnet currently in front of the sensor */
 } sfemu_drum;
 
 void sfemu_drum_params_default(sfemu_drum_params *params);

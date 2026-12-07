@@ -15,7 +15,7 @@
 void sfemu_drum_params_default(sfemu_drum_params *params) {
   params->counts_per_revolution = 10856;
   params->flaps = 52;
-  /* The magnet's approaching edge lands 2 degrees of drum rotation before
+  /* The magnet's falling edge lands 2 degrees of drum rotation before
    * flap zero's center: calibrating to the hall puts the flaps on their
    * nominal positions. */
   params->hall_edge_to_flap0_deg = -2.0;
@@ -53,7 +53,7 @@ static bool drum_hall(const sfemu_drum *drum) {
 void sfemu_drum_follow(sfemu_drum *drum, double shaft_angle_rad) {
   drum->shaft_angle_rad = shaft_angle_rad;
 
-  /* The encoder rides the shaft: both quadrature edges per count quarter,
+  /* The encoder rides the shaft: four counts per quadrature cycle,
    * which is exactly counts_per_revolution counts per full revolution.
    * Cumulative, signed by the wiring direction; rounded half away from zero
    * so a full revolution lands on the exact count either way. */
@@ -64,17 +64,14 @@ void sfemu_drum_follow(sfemu_drum *drum, double shaft_angle_rad) {
   /* Backlash: the drum stays put while the shaft travels within the lash
    * window around the contact point, and resumes following once the shaft
    * has taken up the slack. Slip then scales the whole drum rotation. */
-  const double slack = drum->params.backlash_deg * SFEMU_DRUM_PI / 180.0;
-  double excess = shaft_angle_rad - drum->lash_center_rad;
-  if (excess > slack) {
-    drum->lash_center_rad = shaft_angle_rad - slack;
-    excess = slack;
-  } else if (excess < -slack) {
-    drum->lash_center_rad = shaft_angle_rad + slack;
-    excess = -slack;
+  const double half_lash = drum->params.backlash_deg * SFEMU_DRUM_PI / 360.0;
+  const double excess = shaft_angle_rad - drum->lash_center_rad;
+  if (excess > half_lash) {
+    drum->lash_center_rad = shaft_angle_rad - half_lash;
+  } else if (excess < -half_lash) {
+    drum->lash_center_rad = shaft_angle_rad + half_lash;
   }
-  const double contact_angle = drum->lash_center_rad + excess;
-  drum->drum_angle_rad = contact_angle * drum->params.slip_ratio;
+  drum->drum_angle_rad = drum->lash_center_rad * drum->params.slip_ratio;
 }
 
 int32_t sfemu_drum_encoder_count(const sfemu_drum *drum) { return drum->encoder_count; }
