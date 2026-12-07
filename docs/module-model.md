@@ -12,7 +12,7 @@ knows and what the firmware may touch. The code is `core/module.h`,
 | --- | --- | --- |
 | `size` | Size class: `"33mm"` or `"200mm"`. Selects the bench-table row for the current sense. | `"33mm"` |
 | `flaps` | Flaps on the drum, 1 to 1024. | 52 |
-| `counts_per_revolution` | Encoder counts (both quadrature edges) per drum revolution. | required |
+| `counts_per_revolution` | Encoder counts (both quadrature edges) per nominal drum turn. Values within range are rounded to the nearest whole count when building a module description. | required |
 | `direction` | `1`, or `-1` for swapped encoder wires. | 1 |
 | `hall_offset_degrees` | Degrees from the hall magnet's falling edge to flap zero's center. | required |
 | `backlash_degrees` | Gear-train backlash, in degrees of shaft rotation. | required |

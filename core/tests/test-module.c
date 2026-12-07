@@ -138,6 +138,21 @@ static void test_invalid_descriptions_are_rejected(void) {
   sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
   desc.current.adc_bits = 17;
   TEST_CHECK(sfemu_module_realize(&truth, &desc, 1u, 0) == -1);
+
+  sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
+  desc.motor.static_friction_nm = -1.0;
+  TEST_CHECK(sfemu_module_realize(&truth, &desc, 1u, 0) == -1);
+
+  sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
+  TEST_ASSERT(sfemu_module_realize(&truth, &desc, 1u, 0) == 0);
+  sfemu_module module;
+  TEST_ASSERT(sfemu_module_init(&module, &truth) == 0);
+  truth.current.adc_bits = 17;
+  TEST_CHECK(sfemu_module_init(&module, &truth) == -1);
+  TEST_CHECK(module.truth.current.adc_bits == 12);
+  truth.current.adc_bits = 12;
+  truth.motor.rotor_inertia_kgm2 = -1.0;
+  TEST_CHECK(sfemu_module_init(&module, &truth) == -1);
 }
 
 /* The acceptance test: whatever the firmware does, the true values stay. */
@@ -150,7 +165,7 @@ static void test_firmware_settings_never_change_true_values(void) {
   sfemu_module_truth before = truth;
 
   sfemu_module module;
-  sfemu_module_init(&module, &truth);
+  TEST_ASSERT(sfemu_module_init(&module, &truth) == 0);
 
   const sfemu_module_settings variants[] = {
       {0.2, false}, {1.0, true}, {0.0, false}, {5.0, true}, {-3.0, false},

@@ -107,7 +107,8 @@ int sfemu_module_realize(sfemu_module_truth *truth, const sfemu_module_desc *des
                          uint32_t scenario_seed, uint32_t module_index);
 
 /* Assemble a module's models from its true values, with default settings. */
-void sfemu_module_init(sfemu_module *module, const sfemu_module_truth *truth);
+/* Returns -1 for invalid motor or current parameters and leaves module unchanged. */
+int sfemu_module_init(sfemu_module *module, const sfemu_module_truth *truth);
 
 /* Replace the firmware settings (values clamp into range). */
 void sfemu_module_apply_settings(sfemu_module *module, const sfemu_module_settings *settings);

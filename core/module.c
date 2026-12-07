@@ -86,11 +86,7 @@ int sfemu_module_desc_validate(const sfemu_module_desc *desc) {
       desc->backlash_degrees < 0.0) {
     return -1;
   }
-  if (!(desc->motor.winding_ohms > 0.0) || !(desc->motor.back_emf_vs_rad > 0.0) ||
-      !(desc->motor.supply_volts > 0.0)) {
-    return -1;
-  }
-  if (!sfemu_current_params_valid(&desc->current)) {
+  if (!sfemu_motor_params_valid(&desc->motor) || !sfemu_current_params_valid(&desc->current)) {
     return -1;
   }
   if (!fraction_ok(desc->variation.winding_ohms_fraction) ||
@@ -148,17 +144,21 @@ int sfemu_module_realize(sfemu_module_truth *truth, const sfemu_module_desc *des
       desc->backlash_degrees * (1.0 + desc->variation.backlash_fraction * backlash);
 
   truth->current = desc->current;
-  return 0;
+  return sfemu_motor_params_valid(&truth->motor) ? 0 : -1;
 }
 
-void sfemu_module_init(sfemu_module *module, const sfemu_module_truth *truth) {
-  memset(module, 0, sizeof(*module));
-  module->truth = *truth;
-  sfemu_motor_init(&module->motor, &module->truth.motor);
-  sfemu_drum_init(&module->drum, &module->truth.drum);
-  sfemu_current_init(&module->current, &module->truth.current);
-  module->settings.duty_limit = 1.0;
-  module->settings.ramp_starts = true;
+int sfemu_module_init(sfemu_module *module, const sfemu_module_truth *truth) {
+  sfemu_module initialized = {0};
+  if (sfemu_motor_init(&initialized.motor, &truth->motor) != 0 ||
+      sfemu_current_init(&initialized.current, &truth->current) != 0) {
+    return -1;
+  }
+  initialized.truth = *truth;
+  sfemu_drum_init(&initialized.drum, &truth->drum);
+  initialized.settings.duty_limit = 1.0;
+  initialized.settings.ramp_starts = true;
+  *module = initialized;
+  return 0;
 }
 
 void sfemu_module_apply_settings(sfemu_module *module, const sfemu_module_settings *settings) {
