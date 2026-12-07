@@ -32,18 +32,24 @@ static int module_entry(const sfemu_json_value *object, sfemu_hw_module *module,
   struct {
     const char *key;
     double *target;
+    int bounded; /* whether `minimum` applies; otherwise any finite value */
     double minimum;
   } numbers[] = {
-      {"counts_per_revolution", &module->counts_per_revolution, 1.0},
-      {"hall_offset_degrees", &module->hall_offset_degrees, 0.0},
-      {"backlash_degrees", &module->backlash_degrees, 0.0},
+      {"counts_per_revolution", &module->counts_per_revolution, 1, 1.0},
+      /* A hall magnet may sit either side of flap zero: negative is legal. */
+      {"hall_offset_degrees", &module->hall_offset_degrees, 0, 0.0},
+      /* Backlash is slack in the gear train: zero is legal, negative is not. */
+      {"backlash_degrees", &module->backlash_degrees, 1, 0.0},
   };
 
   for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
     const sfemu_json_value *value = sfemu_json_get(object, numbers[i].key);
-    if (value == NULL || value->type != SFEMU_JSON_NUMBER || !isfinite(value->number) ||
-        (numbers[i].minimum > 0.0 && value->number < numbers[i].minimum)) {
-      set_error(error, error_size, "module entry needs a finite '%s' >= %g", numbers[i].key,
+    if (value == NULL || value->type != SFEMU_JSON_NUMBER || !isfinite(value->number)) {
+      set_error(error, error_size, "module entry needs a finite '%s'", numbers[i].key);
+      return -1;
+    }
+    if (numbers[i].bounded && value->number < numbers[i].minimum) {
+      set_error(error, error_size, "module entry needs '%s' >= %g", numbers[i].key,
                 numbers[i].minimum);
       return -1;
     }
@@ -117,7 +123,13 @@ int sfemu_hw_load(sfemu_hw_config *out, const char *text, size_t length, char *e
       return -1;
     }
     if (module_entry(entry, &out->modules[out->module_count], error, error_size) != 0) {
-      set_error(error, error_size, "module %zu: %s", i, error);
+      /* Copy the inner reason out first: formatting into the buffer that
+       * also supplies an argument would read it while it is overwritten. */
+      char reason[256] = "invalid module entry";
+      if (error != NULL) {
+        snprintf(reason, sizeof(reason), "%s", error);
+      }
+      set_error(error, error_size, "module %zu: %s", i, reason);
       sfemu_hw_config_free(out);
       sfemu_json_free(root);
       return -1;

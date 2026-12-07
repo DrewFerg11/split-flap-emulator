@@ -113,7 +113,54 @@ static void test_empty_and_missing_containers_fail(void) {
   TEST_CHECK(strstr(error, "'modules'") != NULL);
 }
 
+static void test_module_errors_are_intact(void) {
+  char error[256];
+  /* The inner reason is carried through the module prefix unchanged. */
+  load_error("{\"schema\": 1, \"rows\": 1,"
+             " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 0,"
+             " \"hall_offset_degrees\": 0, \"backlash_degrees\": 0}]}",
+             error, sizeof(error));
+  TEST_CHECK(strcmp(error, "module 0: module entry needs 'counts_per_revolution' >= 1") == 0);
+  TEST_MSG("got: %s", error);
+
+  /* Backlash is slack in the gear train: zero is legal, negative is not. */
+  load_error("{\"schema\": 1, \"rows\": 1,"
+             " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 24,"
+             " \"hall_offset_degrees\": 0, \"backlash_degrees\": -0.1}]}",
+             error, sizeof(error));
+  TEST_CHECK(strcmp(error, "module 0: module entry needs 'backlash_degrees' >= 0") == 0);
+  TEST_MSG("got: %s", error);
+}
+
+static void test_exponent_minus_numbers_parse(void) {
+  char error[256];
+  const char *text = "{\"schema\": 1, \"rows\": 1,"
+                     " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 2.4e1,"
+                     " \"hall_offset_degrees\": -2.5E-1, \"backlash_degrees\": 1e-3}]}";
+  sfemu_hw_config config;
+  TEST_CHECK(sfemu_hw_load(&config, text, strlen(text), error, sizeof(error)) == 0);
+  TEST_MSG("got: %s", error);
+  TEST_CHECK(config.modules[0].counts_per_revolution == 24.0);
+  TEST_CHECK(config.modules[0].hall_offset_degrees == -0.25);
+  TEST_CHECK(config.modules[0].backlash_degrees == 0.001);
+  sfemu_hw_config_free(&config);
+
+  /* An exponent sign with no digits, and a stray minus, stay malformed. */
+  load_error("{\"schema\": 1, \"rows\": 1,"
+             " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 1e-,"
+             " \"hall_offset_degrees\": 0, \"backlash_degrees\": 0}]}",
+             error, sizeof(error));
+  TEST_CHECK(strstr(error, "malformed JSON") != NULL);
+  load_error("{\"schema\": 1, \"rows\": 1,"
+             " \"modules\": [{\"row\": 0, \"counts_per_revolution\": 2-4,"
+             " \"hall_offset_degrees\": 0, \"backlash_degrees\": 0}]}",
+             error, sizeof(error));
+  TEST_CHECK(strstr(error, "malformed JSON") != NULL);
+}
+
 TEST_LIST = {{"valid document loads", test_valid_document_loads},
+             {"module errors are intact", test_module_errors_are_intact},
+             {"exponent minus numbers parse", test_exponent_minus_numbers_parse},
              {"unknown schema version rejected", test_unknown_schema_version_is_rejected},
              {"malformed json reports position", test_malformed_json_reports_position},
              {"field validation rejects bad values", test_field_validation_rejects_bad_values},

@@ -30,6 +30,11 @@ uint32_t sfemu_rng_seed_for(uint32_t scenario_seed, uint32_t module_index, uint3
 }
 
 uint32_t sfemu_rng_below(sfemu_rng *rng, uint32_t bound) {
+  /* Nothing below 0 or 1 but zero: answer it rather than divide by zero or
+   * spin forever on a bound no draw can satisfy. */
+  if (bound <= 1) {
+    return 0;
+  }
   /* Rejection sampling: no modulo bias, bounded retries only by the
    * stream's own distribution (expected ~2 draws). */
   uint32_t threshold = (uint32_t)(0 - bound) % bound;

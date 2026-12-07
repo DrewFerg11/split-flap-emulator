@@ -26,7 +26,8 @@ void sfemu_rng_init(sfemu_rng *rng, uint32_t seed);
 /* Next raw 32-bit value in the stream. */
 uint32_t sfemu_rng_next(sfemu_rng *rng);
 
-/* Next value below bound, for bound > 0, without modulo skew: rejection
+/* Next value below bound, without modulo skew (a bound of 0 or 1 has only
+ * the answer 0 and consumes no draw): rejection
  * sampling on the raw stream. */
 uint32_t sfemu_rng_below(sfemu_rng *rng, uint32_t bound);
 

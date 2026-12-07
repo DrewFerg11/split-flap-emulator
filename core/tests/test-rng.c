@@ -87,7 +87,21 @@ static void test_bounded_draws_stay_in_bounds(void) {
   TEST_CHECK(heads > 8 && heads < 56);
 }
 
+static void test_degenerate_bounds_answer_zero_without_drawing(void) {
+  sfemu_rng rng;
+  sfemu_rng_init(&rng, 77u);
+  sfemu_rng untouched = rng;
+
+  /* Neither a zero nor a one bound hangs or divides by zero, and neither
+   * consumes a draw from the stream. */
+  TEST_CHECK(sfemu_rng_below(&rng, 0) == 0);
+  TEST_CHECK(sfemu_rng_below(&rng, 1) == 0);
+  TEST_CHECK(rng.state == untouched.state);
+  TEST_CHECK(sfemu_rng_next(&rng) == sfemu_rng_next(&untouched));
+}
+
 TEST_LIST = {{"same seed same stream", test_same_seed_same_stream},
+             {"degenerate bounds answer zero", test_degenerate_bounds_answer_zero_without_drawing},
              {"streams split by module and purpose", test_streams_split_by_module_and_purpose},
              {"bounded draws stay in bounds", test_bounded_draws_stay_in_bounds},
              {NULL, NULL}};

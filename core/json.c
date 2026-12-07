@@ -147,7 +147,10 @@ static sfemu_json_value *parse_number_body(sfemu_json_parser *parser) {
   parser->position++;
   while (parser->position < parser->length) {
     char c = parser->text[parser->position];
-    if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+') {
+    char previous = parser->text[parser->position - 1];
+    /* A minus belongs to the number only as an exponent sign: 1e-5. */
+    int exponent_sign = c == '-' && (previous == 'e' || previous == 'E');
+    if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || exponent_sign) {
       parser->position++;
     } else {
       break;

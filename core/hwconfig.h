@@ -22,8 +22,11 @@
  *     }
  *
  * Every module carries its row, and per-module mechanics the model (P3)
- * builds on. Unknown keys are ignored (forward compatible); unknown schema
- * versions are rejected; every number is checked.
+ * builds on. Every number must be finite; counts_per_revolution must be at
+ * least 1, backlash_degrees at least 0 (slack in the gear train cannot be
+ * negative), and hall_offset_degrees may be negative (the magnet can sit on
+ * either side of flap zero). Unknown keys are ignored (forward compatible);
+ * unknown schema versions are rejected.
  */
 
 #ifndef SFEMU_HW_CONFIG_H
