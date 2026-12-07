@@ -36,6 +36,8 @@ typedef enum {
   SFEMU_RNG_PURPOSE_MECHANICS_VARIATION = 1,
   SFEMU_RNG_PURPOSE_SENSOR_NOISE = 2,
   SFEMU_RNG_PURPOSE_FAULT_INJECTION = 3,
+  /* A module's UID, when its description gives none (plan P3.4). */
+  SFEMU_RNG_PURPOSE_MODULE_UID = 4,
 } sfemu_rng_purpose;
 
 #endif /* SFEMU_RNG_H */
