@@ -199,7 +199,7 @@ int sfemu_hw_load(sfemu_hw_config *out, const char *text, size_t length, char *e
       /* Copy the inner reason out first: formatting into the buffer that
        * also supplies an argument would read it while it is overwritten. */
       char reason[256] = "invalid module entry";
-      if (error != NULL) {
+      if (error != NULL && error_size > 0) {
         snprintf(reason, sizeof(reason), "%s", error);
       }
       set_error(error, error_size, "module %zu: %s", i, reason);
