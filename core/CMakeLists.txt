@@ -74,6 +74,11 @@ sfemu_add_c_test(test-current tests/test-current.c)
 # (plan phase P3.4).
 sfemu_add_c_test(test-module tests/test-module.c)
 
+# End-to-end model verification without firmware: homing recovers the true
+# counts per revolution, flap alignment, determinism, and property checks
+# (plan phase P3.5).
+sfemu_add_c_test(test-model-verification tests/test-model-verification.c)
+
 # The lockstep cost spike (plan phase P2.4): an on-demand measurement
 # executable, deliberately not a ctest suite - it runs tens of seconds at the
 # large sizes and never belongs in CI.
