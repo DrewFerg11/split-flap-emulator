@@ -157,7 +157,8 @@ int sfemu_bus_send_frame(sfemu_bus *bus, int node, const uint8_t *bytes, size_t 
 
 /* Queue a whole frame that the source reports at its completion time `end`:
  * the frame is placed so it ends at `end`, or as soon after as the node's
- * previous bytes allow. Returns 0, or -1 when the frame would have to start
+ * previous bytes allow. Delivered bytes carry the actual placement in their
+ * timestamps. Returns 0, or -1 when the requested frame would have to start
  * before the settled horizon or on any other failure. */
 int sfemu_bus_send_frame_ending_at(sfemu_bus *bus, int node, const uint8_t *bytes, size_t length,
                                    vclock_time_t end);

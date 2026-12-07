@@ -174,6 +174,23 @@ static bool driven_throughout(const sfemu_bus_node *node, vclock_time_t start, v
   return true;
 }
 
+/* A byte already cut off before the new horizon cannot rejoin the wire.
+ * Keep future bytes: their drivers can still be enabled at their start. */
+static void drop_undriven(sfemu_bus *bus, vclock_time_t until) {
+  size_t kept = 0;
+  for (size_t i = 0; i < bus->pending_count; i++) {
+    const sfemu_bus_pending byte = bus->pending[i];
+    const vclock_time_t checked_end = byte.end < until ? byte.end : until;
+    if (byte.start < until &&
+        !driven_throughout(&bus->nodes[byte.source], byte.start, checked_end)) {
+      bus->stats.undriven++;
+    } else {
+      bus->pending[kept++] = byte;
+    }
+  }
+  bus->pending_count = kept;
+}
+
 static int pending_order(const void *left, const void *right) {
   const sfemu_bus_pending *a = left;
   const sfemu_bus_pending *b = right;
@@ -217,6 +234,8 @@ size_t sfemu_bus_advance(sfemu_bus *bus, vclock_time_t until) {
     return 0;
   }
 
+  drop_undriven(bus, until);
+
   /* Groups are cut out of the queue first and delivered afterwards, so the
    * queue is consistent while listeners run. */
   /* (qsort and memmove are undefined on a null pointer even for a length of
@@ -250,66 +269,45 @@ size_t sfemu_bus_advance(sfemu_bus *bus, vclock_time_t until) {
       break; /* something in it may still be joined: wait for a later advance */
     }
 
-    /* Only the bytes that were driven for their whole span are on the wire. */
-    size_t kept = 0;
-    for (size_t k = i; k < j; k++) {
-      const sfemu_bus_pending *candidate = &bus->pending[k];
-      if (driven_throughout(&bus->nodes[candidate->source], candidate->start, candidate->end)) {
-        kept++;
-      }
+    const size_t kept = j - i;
+    /* Reserve everything before changing anything, so running out of
+     * memory leaves this group (and all after it) pending, intact. */
+    sfemu_bus_pending *grown = realloc(finished, (finished_count + kept) * sizeof(*finished));
+    if (grown != NULL) {
+      finished = grown;
+    }
+    sfemu_bus_byte *results_grown = realloc(results, (group_count + 1) * sizeof(*results));
+    if (results_grown != NULL) {
+      results = results_grown;
+    }
+    size_t *sizes_grown = realloc(group_sizes, (group_count + 1) * sizeof(*group_sizes));
+    if (sizes_grown != NULL) {
+      group_sizes = sizes_grown;
+    }
+    if (grown == NULL || results_grown == NULL || sizes_grown == NULL) {
+      break;
     }
 
-    if (kept > 0) {
-      /* Reserve everything before changing anything, so running out of
-       * memory leaves this group (and all after it) pending, intact. */
-      sfemu_bus_pending *grown = realloc(finished, (finished_count + kept) * sizeof(*finished));
-      if (grown != NULL) {
-        finished = grown;
+    /* The first member starts the group. Its end spans the overlap chain,
+     * its value is the AND of the driven bytes, and its source is the
+     * lowest node number among those transmitters. */
+    sfemu_bus_byte *result = &results[group_count];
+    *result = (sfemu_bus_byte){.start = bus->pending[i].start,
+                               .end = group_end,
+                               .value = bus->pending[i].value,
+                               .source = bus->pending[i].source,
+                               .collision = kept > 1};
+    for (size_t k = i + 1; k < j; k++) {
+      const sfemu_bus_pending *member = &bus->pending[k];
+      if (member->source < result->source) {
+        result->source = member->source;
       }
-      sfemu_bus_byte *results_grown = realloc(results, (group_count + 1) * sizeof(*results));
-      if (results_grown != NULL) {
-        results = results_grown;
-      }
-      size_t *sizes_grown = realloc(group_sizes, (group_count + 1) * sizeof(*group_sizes));
-      if (sizes_grown != NULL) {
-        group_sizes = sizes_grown;
-      }
-      if (grown == NULL || results_grown == NULL || sizes_grown == NULL) {
-        break;
-      }
-
-      /* The queue is ordered by start, so the first member holds the
-       * earliest start and the lowest source among equal starts; the end,
-       * the source and the value are folded across the rest. */
-      sfemu_bus_byte *result = &results[group_count];
-      size_t at = finished_count;
-      for (size_t k = i; k < j; k++) {
-        const sfemu_bus_pending *member = &bus->pending[k];
-        if (!driven_throughout(&bus->nodes[member->source], member->start, member->end)) {
-          continue;
-        }
-        if (at == finished_count) {
-          result->start = member->start;
-          result->end = member->end;
-          result->value = member->value;
-          result->source = member->source;
-        } else {
-          if (member->end > result->end) {
-            result->end = member->end;
-          }
-          if (member->source < result->source) {
-            result->source = member->source;
-          }
-          result->value = (uint8_t)(result->value & member->value);
-        }
-        finished[at++] = *member;
-      }
-      result->collision = kept > 1;
-      group_sizes[group_count] = kept;
-      finished_count += kept;
-      group_count++;
+      result->value = (uint8_t)(result->value & member->value);
     }
-    bus->stats.undriven += (uint64_t)((j - i) - kept);
+    memcpy(finished + finished_count, bus->pending + i, kept * sizeof(*finished));
+    group_sizes[group_count] = kept;
+    finished_count += kept;
+    group_count++;
     consumed = j;
     i = j;
   }

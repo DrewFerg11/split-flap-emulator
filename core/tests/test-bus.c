@@ -101,7 +101,8 @@ static void test_a_frame_is_serialised_at_one_byte_time_per_byte(void) {
 
   const uint8_t frame[4] = {0x7E, 0x01, 0x02, 0x03};
   TEST_CHECK(sfemu_bus_send_frame(&bus, talker, frame, sizeof(frame), 1000) == 0);
-  TEST_CHECK(sfemu_bus_advance(&bus, 1000 + 4 * BYTE_NS) == 4);
+  TEST_CHECK(sfemu_bus_advance(&bus, 1000 + 2 * BYTE_NS + BYTE_NS / 2) == 2);
+  TEST_CHECK(sfemu_bus_advance(&bus, 1000 + 4 * BYTE_NS) == 2);
 
   for (size_t i = 0; i < 4; i++) {
     TEST_CHECK(log.items[i].start == 1000 + (long long)i * BYTE_NS);
@@ -139,9 +140,10 @@ static void test_a_frame_handed_over_at_its_end_is_placed_to_end_there(void) {
 
   /* When the node is still busy the frame follows its earlier bytes. */
   TEST_CHECK(sfemu_bus_send_byte(&bus, talker, 0x01, end) == 0); /* ends end+BYTE_NS */
-  TEST_CHECK(sfemu_bus_send_frame_ending_at(&bus, talker, frame, 3, end + 4 * BYTE_NS) == 0);
+  TEST_CHECK(sfemu_bus_send_frame_ending_at(&bus, talker, frame, 3, end + 3 * BYTE_NS) == 0);
   TEST_CHECK(sfemu_bus_advance(&bus, end + 5 * BYTE_NS) == 4);
   TEST_CHECK(log.items[4].start == end + BYTE_NS); /* the frame, behind the byte */
+  TEST_CHECK(log.items[6].end == end + 4 * BYTE_NS);
   sfemu_bus_free(&bus);
 }
 
@@ -174,6 +176,29 @@ static void test_bytes_without_a_driver_never_reach_the_wire(void) {
   TEST_CHECK(log.count == 1);
   TEST_CHECK(log.items[0].value == 0x04);
   TEST_CHECK(bus.stats.undriven == 3);
+  TEST_CHECK(bus.stats.collisions == 0);
+  sfemu_bus_free(&bus);
+}
+
+static void test_undriven_byte_cannot_join_or_delay_clean_bytes(void) {
+  sfemu_bus bus;
+  TEST_ASSERT(sfemu_bus_init(&bus, SFEMU_BUS_DEFAULT_BAUD) == 0);
+  bus_log log = {{{0}}, 0};
+  int talker = sfemu_bus_attach(&bus, NULL, NULL, false);
+  int quiet = sfemu_bus_attach(&bus, NULL, NULL, false);
+  sfemu_bus_attach(&bus, record, &log, false);
+
+  TEST_ASSERT(sfemu_bus_set_driver(&bus, talker, true, 0) == 0);
+  const uint8_t frame[] = {1, 2};
+  TEST_ASSERT(sfemu_bus_send_frame(&bus, talker, frame, sizeof(frame), 0) == 0);
+  TEST_ASSERT(sfemu_bus_send_byte(&bus, quiet, 0xff, BYTE_NS / 2) == 0);
+
+  TEST_CHECK(sfemu_bus_advance(&bus, BYTE_NS) == 1);
+  TEST_CHECK(sfemu_bus_advance(&bus, 2 * BYTE_NS) == 1);
+  TEST_CHECK(log.count == 2);
+  TEST_CHECK(log.items[0].value == 1);
+  TEST_CHECK(log.items[1].value == 2);
+  TEST_CHECK(bus.stats.undriven == 1);
   TEST_CHECK(bus.stats.collisions == 0);
   sfemu_bus_free(&bus);
 }
@@ -353,6 +378,8 @@ TEST_LIST = {
      test_touching_bytes_do_not_collide_but_chained_overlaps_do},
     {"a group waits for everything it could join",
      test_a_group_waits_until_everything_it_could_join_has_finished},
+    {"undriven byte cannot join or delay clean bytes",
+     test_undriven_byte_cannot_join_or_delay_clean_bytes},
     {"history before the horizon cannot be rewritten",
      test_history_before_the_horizon_cannot_be_rewritten},
     {"a scripted exchange replays identically", test_a_scripted_exchange_replays_identically},
