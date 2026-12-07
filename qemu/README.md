@@ -54,3 +54,32 @@ seconds, before the long build, and again on the result in CI.
 To bump the pin: change `commit` in `qemu.json`, run `build.sh`, and if the ABI
 check fails, update `abi.json`, `abi.h` and the launcher together in the same
 change and say what moved.
+
+## Controller image and boot test
+
+`build-controller.sh` builds the controller firmware for `esp32dev` at the
+commit in `firmware.json` and assembles `build/controller/flash.bin`, a 4 MiB
+raw image, with `tools/make_flash_image.py`. The image places the bootloader
+(0x1000), partition table (0x8000), OTA-data initialiser and application where
+the build's own partition table says; unwritten flash, including the file-system
+partition, stays erased like a freshly flashed board.
+
+Two things are pinned here because the firmware leaves them open:
+
+- **PlatformIO platform.** The firmware's `platformio.ini` names
+  `platform = espressif32` without a version, so the Arduino core and mbedTLS a
+  build uses depend on the day it runs. `controller.json` pins the platform and
+  `tools/pin_platform.py` writes a derived copy of the firmware's config with only
+  that line changed; the firmware tree is never edited. A firmware change to that
+  line is an error, so it gets reviewed when the pin moves.
+- **Case-sensitive filesystem.** The firmware's own `lib/sfctl/src/network.h`
+  would shadow the Arduino core's `Network.h` on a case-insensitive filesystem.
+  On a Windows or macOS bind mount, build with
+  `SFEMU_FIRMWARE_CACHE=/tmp/firmware bash qemu/build-controller.sh` so the
+  firmware tree sits on the container's own filesystem.
+
+The boot test (`tests/test_qemu_boot.py`) starts the launcher on the
+`esp32-picsimlab` machine with UART0 on stdio, waits for the controller's banner,
+sends `?` and checks the help text. It runs only when `SFEMU_QEMU_LAUNCHER`,
+`SFEMU_QEMU_LIB`, `SFEMU_QEMU_SRC` and `SFEMU_FLASH_IMAGE` name the pieces;
+`CI / QEMU` builds them and sets those variables.

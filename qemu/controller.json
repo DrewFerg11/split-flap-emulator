@@ -1,0 +1,4 @@
+{
+  "environment": "esp32dev",
+  "platform": "espressif32@8.0.0"
+}
