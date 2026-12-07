@@ -45,6 +45,11 @@ typedef struct sfemu_hub_client {
   size_t inlen;
   /* How many times this client has GREETed; bumps on every (re)boot. */
   uint64_t generations;
+  /* Grants sent and REACHED acknowledgements received, for clients that
+   * acknowledge (module processes). A GREET clears both: a reset discards
+   * the grants the previous instance still owed. */
+  uint64_t grants_sent;
+  uint64_t grants_acked;
   /* Global time the current (possibly re-exec'd) instance booted at. */
   vclock_time_t boot;
   /* Nonzero while the process (any incarnation) should be running. */
@@ -86,6 +91,25 @@ int sfemu_hub_service(sfemu_hub *hub, int timeout_ms);
 /* Send an ADVANCE grant to every living client, in index order; the header
  * time is the client's local deadline. Returns 0, or -1 on a write failure. */
 int sfemu_hub_deliver_advance(sfemu_hub *hub, vclock_time_t local_deadline);
+
+/* The same grant for one client, so a world can give each module its own
+ * deadline. Returns 0, or -1 for an unknown or dead client or a write
+ * failure. */
+int sfemu_hub_send_advance(sfemu_hub *hub, size_t index, vclock_time_t local_deadline);
+
+/* Send one INPUT record to a client, to take effect at its local time
+ * `local_at`. Inputs for one client go out in time order, and before the
+ * grant that lets the client run past their time (see protocol.h). Returns
+ * 0, or -1 for an unknown or dead client or a write failure. */
+int sfemu_hub_send_input(sfemu_hub *hub, size_t index, vclock_time_t local_at,
+                         const sfemu_record *record);
+
+/* Serve the sockets until every living client has acknowledged (REACHED)
+ * every grant sent to it, or timeout_ms passes. Only clients that
+ * acknowledge can be waited for: a client that never sends REACHED (the
+ * scripted dummy) leaves its grants outstanding. Returns 0 when every
+ * grant is acknowledged, -1 on timeout or when a client exits first. */
+int sfemu_hub_await_grants(sfemu_hub *hub, int timeout_ms);
 
 /* Send a SHUTDOWN to every living client. Returns 0, or -1 on write failure. */
 int sfemu_hub_deliver_shutdown(sfemu_hub *hub);

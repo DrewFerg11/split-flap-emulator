@@ -268,6 +268,11 @@ static int client_dispatch_frame(sfemu_hub *hub, sfemu_hub_client *client) {
     /* (Re)boot: the hub's current time is this instance's boot time. */
     client->boot = vclock_now(hub->clock);
     client->generations++;
+    client->grants_sent = 0;
+    client->grants_acked = 0;
+  } else if (type == SFEMU_MSG_REACHED) {
+    /* A lockstep acknowledgement: counted, never queued. */
+    client->grants_acked++;
   } else if (type == SFEMU_MSG_EVENT) {
     /* Convert the client's local time onto the global timeline. */
     vclock_client_t view = {client->boot};
@@ -387,17 +392,78 @@ int sfemu_hub_service(sfemu_hub *hub, int timeout_ms) {
   return handled;
 }
 
+int sfemu_hub_send_advance(sfemu_hub *hub, size_t index, vclock_time_t local_deadline) {
+  if (index >= hub->count) {
+    return -1;
+  }
+  sfemu_hub_client *client = &hub->clients[index];
+  if (!client->alive || client->socket < 0 ||
+      send_message(client->socket, SFEMU_MSG_ADVANCE, local_deadline, NULL, 0) != 0) {
+    return -1;
+  }
+  client->grants_sent++;
+  return 0;
+}
+
 int sfemu_hub_deliver_advance(sfemu_hub *hub, vclock_time_t local_deadline) {
   for (size_t i = 0; i < hub->count; i++) {
     sfemu_hub_client *client = &hub->clients[i];
     if (!client->alive || client->socket < 0) {
       continue;
     }
-    if (send_message(client->socket, SFEMU_MSG_ADVANCE, local_deadline, NULL, 0) != 0) {
+    if (sfemu_hub_send_advance(hub, i, local_deadline) != 0) {
       return -1;
     }
   }
   return 0;
+}
+
+int sfemu_hub_send_input(sfemu_hub *hub, size_t index, vclock_time_t local_at,
+                         const sfemu_record *record) {
+  if (index >= hub->count) {
+    return -1;
+  }
+  sfemu_hub_client *client = &hub->clients[index];
+  if (!client->alive || client->socket < 0) {
+    return -1;
+  }
+  uint8_t payload[SFEMU_RECORD_SIZE];
+  sfemu_proto_encode_record(payload, record);
+  return send_message(client->socket, SFEMU_MSG_INPUT, local_at, payload, sizeof(payload));
+}
+
+static int64_t monotonic_ms(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+int sfemu_hub_await_grants(sfemu_hub *hub, int timeout_ms) {
+  /* Host time, not the virtual clock: this bounds how long the test or
+   * runner waits for a process to answer, and never enters the model. */
+  const int64_t give_up = monotonic_ms() + timeout_ms;
+  for (;;) {
+    int outstanding = 0;
+    for (size_t i = 0; i < hub->count; i++) {
+      const sfemu_hub_client *client = &hub->clients[i];
+      if (client->grants_acked < client->grants_sent) {
+        if (!client->alive) {
+          return -1;
+        }
+        outstanding = 1;
+      }
+    }
+    if (!outstanding) {
+      return 0;
+    }
+    if (monotonic_ms() >= give_up) {
+      return -1;
+    }
+    if (sfemu_hub_service(hub, SFEMU_WAIT_SLICE_MS) < 0) {
+      return -1;
+    }
+    sfemu_hub_reap(hub);
+  }
 }
 
 int sfemu_hub_deliver_shutdown(sfemu_hub *hub) {

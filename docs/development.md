@@ -74,6 +74,19 @@ protocol suite compiles the pinned `sfbus.h` directly. A new build directory
 needs network access for the fetch. Later configurations reuse the verified
 checkout.
 
+## Native module process
+
+The module firmware's own `node.cpp` builds as the `sfemu-module` process on
+the hardware seam in `shims/module/` (see `shims/README.md`). The build needs
+a firmware tree that has `module/include/hw.h`; the commit pinned in
+`firmware.json` does not yet, so configuration prints a "Module native build:
+SKIPPED" status line and ctest lists one skipped test, `module-native-skipped`,
+instead of the module suites. To build and test the module process against a
+firmware checkout that has the seam, run `python tools/fetch_firmware.py
+--local <checkout>` (it prints the checkout's path and leaves it untouched),
+then configure with `-DSFEMU_MODULE_FIRMWARE_DIR=<checkout>/firmware`. Inside
+the container, mount the checkout and give that mounted path.
+
 ## PlatformIO
 
 The container includes the `pio` tool for the firmware fetch and build steps

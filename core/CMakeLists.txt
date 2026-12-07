@@ -8,6 +8,7 @@
 add_library(sfemu_core STATIC
     vclock.c
     protocol.c
+    client.c
     json.c
     hwconfig.c
     rng.c
@@ -54,9 +55,14 @@ add_executable(dummy-module tests/dummy-module.c)
 target_include_directories(dummy-module PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dummy-module PRIVATE sfemu_core)
 sfemu_add_c_test(test-hub tests/test-hub.c)
+add_executable(ack-module tests/ack-module.c)
+target_include_directories(ack-module PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ack-module PRIVATE sfemu_core)
 target_compile_definitions(test-hub PRIVATE
     SFEMU_TEST_DUMMY_PATH="$<TARGET_FILE:dummy-module>"
+    SFEMU_TEST_ACK_PATH="$<TARGET_FILE:ack-module>"
 )
+add_dependencies(test-hub ack-module)
 
 # Seeded streams and the hardware-config loader, including its versioned
 # schema (plan phase P2.3).

@@ -45,3 +45,19 @@ int sfemu_proto_decode_header(const uint8_t *in, uint32_t *type, uint32_t *paylo
   *time_ns = (int64_t)sfemu_proto_decode_u64(in + 8);
   return 0;
 }
+
+void sfemu_proto_encode_record(uint8_t *out, const sfemu_record *record) {
+  out[0] = record->kind;
+  out[1] = record->value;
+  out[2] = record->flags;
+}
+
+int sfemu_proto_decode_record(const uint8_t *in, uint32_t size, sfemu_record *record) {
+  if (size != SFEMU_RECORD_SIZE) {
+    return -1;
+  }
+  record->kind = in[0];
+  record->value = in[1];
+  record->flags = in[2];
+  return 0;
+}

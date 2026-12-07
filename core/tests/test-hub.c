@@ -261,6 +261,118 @@ static void test_grant_to_a_dead_module_fails_without_killing_the_hub(void) {
   sfemu_hub_free(&hub);
 }
 
+/* The INPUT record codec round-trips, and a payload of the wrong size is
+ * refused. */
+static void test_record_codec_round_trips(void) {
+  const sfemu_record in = {SFEMU_INPUT_BUS_BYTE, 0xa5, SFEMU_INPUT_FLAG_COLLISION};
+  uint8_t wire[SFEMU_RECORD_SIZE];
+  sfemu_proto_encode_record(wire, &in);
+  TEST_CHECK(wire[0] == SFEMU_INPUT_BUS_BYTE && wire[1] == 0xa5 &&
+             wire[2] == SFEMU_INPUT_FLAG_COLLISION);
+
+  sfemu_record out = {0, 0, 0};
+  TEST_CHECK(sfemu_proto_decode_record(wire, sizeof(wire), &out) == 0);
+  TEST_CHECK(out.kind == in.kind && out.value == in.value && out.flags == in.flags);
+  TEST_CHECK(sfemu_proto_decode_record(wire, sizeof(wire) - 1, &out) == -1);
+  TEST_CHECK(sfemu_proto_decode_record(wire, sizeof(wire) + 1, &out) == -1);
+}
+
+/* INPUT reaches the client with its local time and record intact; a grant is
+ * acknowledged with REACHED, which the hub counts and never queues; per-client
+ * grants and inputs go only to the client named. */
+static void test_input_and_grant_acknowledgement(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+
+  char *argv0[2] = {SFEMU_TEST_ACK_PATH, NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "a0", SFEMU_TEST_ACK_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_add_program(&hub, "a1", SFEMU_TEST_ACK_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  /* Nothing outstanding yet. */
+  TEST_CHECK(sfemu_hub_await_grants(&hub, 1000) == 0);
+
+  const sfemu_record byte = {SFEMU_INPUT_BUS_BYTE, 0x5a, SFEMU_INPUT_FLAG_FRAMING_ERROR};
+  const sfemu_record level = {SFEMU_INPUT_ENUM_IN, 1, 0};
+  TEST_CHECK(sfemu_hub_send_input(&hub, 1, 40000, &byte) == 0);
+  TEST_CHECK(sfemu_hub_send_input(&hub, 1, 80000, &level) == 0);
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 0, 100000) == 0);
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 1, 200000) == 0);
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 1, 300000) == 0);
+  TEST_CHECK(hub.clients[0].grants_sent == 1 && hub.clients[1].grants_sent == 2);
+  TEST_CHECK(sfemu_hub_await_grants(&hub, 5000) == 0);
+  TEST_CHECK(hub.clients[0].grants_acked == 1 && hub.clients[1].grants_acked == 2);
+
+  /* Only the inputs, echoed by client 1 at their own times, are queued:
+   * the acknowledgements are not events. */
+  TEST_CHECK(sfemu_equeue_count(&hub.events) == 2);
+  sfemu_event event;
+  TEST_CHECK(sfemu_hub_pop_event(&hub, &event) == 0);
+  TEST_CHECK(event.at == 40000 && event.source == 1 && event.size == SFEMU_RECORD_SIZE);
+  TEST_CHECK(event.payload[0] == SFEMU_INPUT_BUS_BYTE && event.payload[1] == 0x5a &&
+             event.payload[2] == SFEMU_INPUT_FLAG_FRAMING_ERROR);
+  free(event.payload);
+  TEST_CHECK(sfemu_hub_pop_event(&hub, &event) == 0);
+  TEST_CHECK(event.at == 80000 && event.payload[0] == SFEMU_INPUT_ENUM_IN && event.payload[1] == 1);
+  free(event.payload);
+
+  /* Inputs and grants for unknown clients are refused. */
+  TEST_CHECK(sfemu_hub_send_input(&hub, 2, 0, &byte) == -1);
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 2, 0) == -1);
+
+  TEST_CHECK(sfemu_hub_shutdown(&hub, 5000) == 0);
+  sfemu_hub_free(&hub);
+}
+
+/* A reset discards the grants the previous instance owed, so the wait never
+ * hangs on them; the fresh instance then acknowledges as usual. */
+static void test_reset_clears_outstanding_grants(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+
+  char *argv0[2] = {SFEMU_TEST_ACK_PATH, NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "a0", SFEMU_TEST_ACK_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 0, 1000) == 0);
+  TEST_CHECK(sfemu_hub_await_grants(&hub, 5000) == 0);
+  TEST_CHECK(sfemu_hub_reset_client(&hub, 0, 5000) == 0);
+  TEST_CHECK(hub.clients[0].grants_sent == 0 && hub.clients[0].grants_acked == 0);
+
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 0, 500) == 0);
+  TEST_CHECK(sfemu_hub_await_grants(&hub, 5000) == 0);
+  TEST_CHECK(hub.clients[0].grants_acked == 1);
+
+  TEST_CHECK(sfemu_hub_shutdown(&hub, 5000) == 0);
+  sfemu_hub_free(&hub);
+}
+
+/* A client that never acknowledges leaves its grant outstanding, and the
+ * wait gives up instead of hanging. */
+static void test_await_grants_times_out_for_a_silent_client(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+
+  char *argv0[3] = {SFEMU_TEST_DUMMY_PATH, "d0", NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "d0", SFEMU_TEST_DUMMY_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  TEST_CHECK(sfemu_hub_send_advance(&hub, 0, 1000) == 0);
+  TEST_CHECK(sfemu_hub_await_grants(&hub, 100) == -1);
+
+  TEST_CHECK(sfemu_hub_shutdown(&hub, 5000) == 0);
+  sfemu_hub_free(&hub);
+}
+
 static void test_event_queue_orders_by_time_then_submission(void) {
   sfemu_event_queue queue;
   sfemu_equeue_init(&queue);
@@ -311,11 +423,16 @@ static void test_event_queue_orders_equal_times_by_source(void) {
   sfemu_equeue_free(&queue);
 }
 
-TEST_LIST = {{"scenario identical across runs", test_scenario_is_identical_across_runs},
-             {"burst larger than the buffers drains completely",
-              test_burst_larger_than_the_buffers_drains_completely},
-             {"grant to a dead module fails without killing the hub",
-              test_grant_to_a_dead_module_fails_without_killing_the_hub},
-             {"event queue equal times by source", test_event_queue_orders_equal_times_by_source},
-             {"event queue time then submission", test_event_queue_orders_by_time_then_submission},
-             {NULL, NULL}};
+TEST_LIST = {
+    {"scenario identical across runs", test_scenario_is_identical_across_runs},
+    {"burst larger than the buffers drains completely",
+     test_burst_larger_than_the_buffers_drains_completely},
+    {"grant to a dead module fails without killing the hub",
+     test_grant_to_a_dead_module_fails_without_killing_the_hub},
+    {"record codec round trips", test_record_codec_round_trips},
+    {"input and grant acknowledgement", test_input_and_grant_acknowledgement},
+    {"reset clears outstanding grants", test_reset_clears_outstanding_grants},
+    {"await grants times out for a silent client", test_await_grants_times_out_for_a_silent_client},
+    {"event queue equal times by source", test_event_queue_orders_equal_times_by_source},
+    {"event queue time then submission", test_event_queue_orders_by_time_then_submission},
+    {NULL, NULL}};
