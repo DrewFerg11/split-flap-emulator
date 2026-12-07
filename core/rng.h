@@ -38,6 +38,8 @@ typedef enum {
   SFEMU_RNG_PURPOSE_FAULT_INJECTION = 3,
   /* A module's UID, when its description gives none (plan P3.4). */
   SFEMU_RNG_PURPOSE_MODULE_UID = 4,
+  SFEMU_RNG_PURPOSE_BUS_NOISE = 5,
+  SFEMU_RNG_PURPOSE_BUS_LINK_NOISE = 6,
 } sfemu_rng_purpose;
 
 #endif /* SFEMU_RNG_H */

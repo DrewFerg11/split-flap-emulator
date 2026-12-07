@@ -18,6 +18,7 @@ int sfemu_bus_init(sfemu_bus *bus, uint32_t baud) {
   if (bits_ns % (int64_t)baud != 0) {
     return -1;
   }
+  bus->baud = baud;
   bus->byte_ns = bits_ns / (int64_t)baud;
   if (bus->byte_ns < 1) {
     return -1;
@@ -31,10 +32,23 @@ void sfemu_bus_free(sfemu_bus *bus) {
   }
   free(bus->nodes);
   free(bus->pending);
+  free(bus->noise_links);
   memset(bus, 0, sizeof(*bus));
 }
 
 vclock_time_t sfemu_bus_byte_ns(const sfemu_bus *bus) { return bus->byte_ns; }
+
+static void seed_receiver(sfemu_bus_node *node, uint32_t seed, uint32_t receiver) {
+  sfemu_rng_init(&node->rx_noise_rng,
+                 sfemu_rng_seed_for(seed, receiver, SFEMU_RNG_PURPOSE_BUS_NOISE));
+}
+
+static void seed_link(sfemu_bus_noise_link *link, uint32_t seed) {
+  uint32_t source_seed =
+      sfemu_rng_seed_for(seed, (uint32_t)link->source, SFEMU_RNG_PURPOSE_BUS_LINK_NOISE);
+  sfemu_rng_init(&link->rng, sfemu_rng_seed_for(source_seed, (uint32_t)link->receiver,
+                                                SFEMU_RNG_PURPOSE_BUS_LINK_NOISE));
+}
 
 int sfemu_bus_attach(sfemu_bus *bus, sfemu_bus_listener listener, void *context, bool hears_own) {
   if (bus->node_count == bus->node_capacity) {
@@ -51,6 +65,8 @@ int sfemu_bus_attach(sfemu_bus *bus, sfemu_bus_listener listener, void *context,
   node->listener = listener;
   node->context = context;
   node->hears_own = hears_own;
+  node->rx_baud = bus->baud;
+  seed_receiver(node, bus->noise_seed, (uint32_t)bus->node_count);
   return (int)bus->node_count++;
 }
 
@@ -59,6 +75,97 @@ static sfemu_bus_node *node_at(sfemu_bus *bus, int index) {
     return NULL;
   }
   return &bus->nodes[index];
+}
+
+int sfemu_bus_receive(sfemu_bus *bus, int node_index, sfemu_bus_rx_byte *byte) {
+  sfemu_bus_node *node = node_at(bus, node_index);
+  if (node == NULL) {
+    return -1;
+  }
+  if (node->rx_count == 0) {
+    return 0;
+  }
+  *byte = node->rx[node->rx_head];
+  node->rx_head = (node->rx_head + 1) % SFEMU_BUS_RX_CAPACITY;
+  node->rx_count--;
+  return 1;
+}
+
+int sfemu_bus_get_rx_stats(const sfemu_bus *bus, int node_index, sfemu_bus_rx_stats *stats) {
+  if (node_index < 0 || (size_t)node_index >= bus->node_count) {
+    return -1;
+  }
+  *stats = bus->nodes[node_index].rx_stats;
+  return 0;
+}
+
+int sfemu_bus_set_rx_baud(sfemu_bus *bus, int node_index, uint32_t baud) {
+  sfemu_bus_node *node = node_at(bus, node_index);
+  if (node == NULL || baud == 0) {
+    return -1;
+  }
+  node->rx_baud = baud;
+  return 0;
+}
+
+static bool noise_valid(const sfemu_bus_noise *noise) {
+  return noise->drop_ppm <= SFEMU_BUS_NOISE_SCALE &&
+         noise->duplicate_ppm <= SFEMU_BUS_NOISE_SCALE &&
+         noise->bit_flip_ppm <= SFEMU_BUS_NOISE_SCALE;
+}
+
+int sfemu_bus_set_noise(sfemu_bus *bus, uint32_t seed, const sfemu_bus_noise *noise) {
+  if (!noise_valid(noise)) {
+    return -1;
+  }
+  bus->noise = *noise;
+  bus->noise_seed = seed;
+  for (size_t i = 0; i < bus->node_count; i++) {
+    seed_receiver(&bus->nodes[i], seed, (uint32_t)i);
+  }
+  for (size_t i = 0; i < bus->noise_link_count; i++) {
+    seed_link(&bus->noise_links[i], seed);
+  }
+  return 0;
+}
+
+static size_t find_noise_link(const sfemu_bus *bus, uint32_t source, uint32_t receiver) {
+  size_t i = 0;
+  while (i < bus->noise_link_count) {
+    const sfemu_bus_noise_link *link = &bus->noise_links[i];
+    if ((uint32_t)link->source == source && (uint32_t)link->receiver == receiver) {
+      break;
+    }
+    i++;
+  }
+  return i;
+}
+
+int sfemu_bus_set_link_noise(sfemu_bus *bus, int source, int receiver,
+                             const sfemu_bus_noise *noise) {
+  if (node_at(bus, source) == NULL || node_at(bus, receiver) == NULL ||
+      (noise != NULL && !noise_valid(noise))) {
+    return -1;
+  }
+  size_t i = find_noise_link(bus, (uint32_t)source, (uint32_t)receiver);
+  if (noise == NULL) {
+    if (i < bus->noise_link_count) {
+      bus->noise_links[i] = bus->noise_links[--bus->noise_link_count];
+    }
+    return 0;
+  }
+  if (i == bus->noise_link_count) {
+    sfemu_bus_noise_link *links = realloc(bus->noise_links, (i + 1) * sizeof(*links));
+    if (links == NULL) {
+      return -1;
+    }
+    bus->noise_links = links;
+    bus->noise_link_count++;
+  }
+  sfemu_bus_noise_link *link = &bus->noise_links[i];
+  *link = (sfemu_bus_noise_link){.source = source, .receiver = receiver, .noise = *noise};
+  seed_link(link, bus->noise_seed);
+  return 0;
 }
 
 int sfemu_bus_set_driver(sfemu_bus *bus, int node_index, bool enabled, vclock_time_t at) {
@@ -206,15 +313,56 @@ static int pending_order(const void *left, const void *right) {
   return 0;
 }
 
+static bool hit(sfemu_rng *rng, uint32_t ppm) {
+  return ppm != 0 && sfemu_rng_below(rng, SFEMU_BUS_NOISE_SCALE) < ppm;
+}
+
+static void push_rx(sfemu_bus_node *node, sfemu_bus_rx_byte byte) {
+  if (byte.framing_error) {
+    node->rx_stats.framing_errors++;
+  }
+  if (node->rx_count == SFEMU_BUS_RX_CAPACITY) {
+    node->rx_stats.overruns++;
+    return;
+  }
+  size_t tail = (node->rx_head + node->rx_count) % SFEMU_BUS_RX_CAPACITY;
+  node->rx[tail] = byte;
+  node->rx_count++;
+}
+
+static void receive_wire_byte(sfemu_bus *bus, uint32_t receiver, const sfemu_bus_byte *wire) {
+  sfemu_bus_node *node = &bus->nodes[receiver];
+  const sfemu_bus_noise *noise = &bus->noise;
+  sfemu_rng *rng = &node->rx_noise_rng;
+  size_t i = find_noise_link(bus, wire->source, receiver);
+  if (i < bus->noise_link_count) {
+    noise = &bus->noise_links[i].noise;
+    rng = &bus->noise_links[i].rng;
+  }
+  if (hit(rng, noise->drop_ppm)) {
+    return;
+  }
+
+  sfemu_bus_rx_byte byte = {.wire = *wire, .framing_error = node->rx_baud != bus->baud};
+  if (byte.framing_error) {
+    /* A repeatable garbage value. The receiver model does not sample waveforms. */
+    byte.wire.value ^= UINT8_MAX;
+  }
+  if (hit(rng, noise->bit_flip_ppm)) {
+    byte.wire.value ^= (uint8_t)(1u << sfemu_rng_below(rng, 8));
+  }
+  push_rx(node, byte);
+  if (hit(rng, noise->duplicate_ppm)) {
+    push_rx(node, byte);
+  }
+}
+
 /* Hand one finished byte (or collision group) to every listener entitled to
  * hear it: a participating transmitter hears it only if it asked to. */
 static void deliver(sfemu_bus *bus, const sfemu_bus_byte *byte, const sfemu_bus_pending *members,
                     size_t member_count) {
   for (size_t n = 0; n < bus->node_count; n++) {
     const sfemu_bus_node *node = &bus->nodes[n];
-    if (node->listener == NULL) {
-      continue;
-    }
     bool participated = false;
     for (size_t m = 0; m < member_count; m++) {
       if (members[m].source == (uint32_t)n) {
@@ -225,7 +373,10 @@ static void deliver(sfemu_bus *bus, const sfemu_bus_byte *byte, const sfemu_bus_
     if (participated && !node->hears_own) {
       continue;
     }
-    node->listener(node->context, byte);
+    receive_wire_byte(bus, (uint32_t)n, byte);
+    if (node->listener != NULL) {
+      node->listener(node->context, byte);
+    }
   }
 }
 
