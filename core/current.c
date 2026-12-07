@@ -2,6 +2,7 @@
 
 #include "current.h"
 
+#include <math.h>
 #include <string.h>
 
 void sfemu_current_params_default(sfemu_current_params *params) {
@@ -16,9 +17,24 @@ void sfemu_current_params_default(sfemu_current_params *params) {
   params->start_inrush_ns = 20000000LL;   /* 20 ms */
 }
 
-void sfemu_current_init(sfemu_current_sense *sense, const sfemu_current_params *params) {
+static bool positive_finite(double value) { return isfinite(value) && value > 0.0; }
+
+bool sfemu_current_params_valid(const sfemu_current_params *params) {
+  return params->adc_bits >= 1 && params->adc_bits <= 16 && positive_finite(params->shunt_ohms) &&
+         positive_finite(params->adc_full_scale_v) &&
+         positive_finite(params->unramped_start_amps) &&
+         positive_finite(params->ramped_move_peak_amps) &&
+         positive_finite(params->full_duty_move_amps) && positive_finite(params->stall_amps) &&
+         params->stall_timeout_ns > 0 && params->start_inrush_ns >= 0;
+}
+
+int sfemu_current_init(sfemu_current_sense *sense, const sfemu_current_params *params) {
+  if (!sfemu_current_params_valid(params)) {
+    return -1;
+  }
   memset(sense, 0, sizeof(*sense));
   sense->params = *params;
+  return 0;
 }
 
 /* The ADC count for a bench-table current at the drive duty: the sense
@@ -52,6 +68,7 @@ uint16_t sfemu_current_sense_update(sfemu_current_sense *sense, const sfemu_moto
     sense->held_ns = 0;
     sense->fresh_start_ns = 0;
     sense->stalled = false;
+    sense->jammed = false;
     sense->was_moving = false;
     return sense->raw_counts;
   }
@@ -84,7 +101,7 @@ uint16_t sfemu_current_sense_update(sfemu_current_sense *sense, const sfemu_moto
   if (sense->stalled && sense->was_moving) {
     sense->jammed = true;
   }
-  sense->raw_counts = counts_for(sense, p->stall_amps, motor->drive_duty);
+  sense->raw_counts = counts_for(sense, p->stall_amps, 1.0);
   return sense->raw_counts;
 }
 

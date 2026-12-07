@@ -125,8 +125,8 @@ static void test_stall_reports_the_driver_limit(void) {
   sfemu_current_init(&sense, &params);
 
   /* A quarter duty cannot break the stiction away, so the shaft stays at
-     rest under drive; the sense reads the driver's stall limit times the
-     duty and the stall condition arrives after the timeout. */
+     rest under drive; the sense reads the driver's limit during on-time
+     and the stall condition arrives after the timeout. */
   sfemu_motor_set_drive(&motor, 0.25);
   uint16_t raw = 0;
   bool stalled = false;
@@ -135,7 +135,7 @@ static void test_stall_reports_the_driver_limit(void) {
     raw = sfemu_current_sense_update(&sense, &motor, true, MS_NS);
     stalled = sfemu_current_sense_is_stalled(&sense) || stalled;
   }
-  TEST_CHECK(labs((long)raw - STALL_COUNTS / 4) < 20);
+  TEST_CHECK(labs((long)raw - STALL_COUNTS) < 20);
   TEST_CHECK(stalled);
 }
 
@@ -168,9 +168,31 @@ static void test_jam_is_a_stall_after_motion(void) {
     jammed = sfemu_current_sense_is_jammed(&sense) || jammed;
   }
   TEST_CHECK(jammed);
+  TEST_CHECK(sfemu_current_sense_is_jammed(&sense));
+  sfemu_motor_set_drive(&motor, 0.0);
+  TEST_CHECK(sfemu_current_sense_update(&sense, &motor, true, MS_NS) == 0);
+  TEST_CHECK(!sfemu_current_sense_is_jammed(&sense));
+  TEST_CHECK(!sfemu_current_sense_is_stalled(&sense));
 }
 
-TEST_LIST = {{"move table at full duty", test_table_at_full_duty},
+static void test_init_rejects_invalid_adc(void) {
+  sfemu_current_params params;
+  sfemu_current_params_default(&params);
+  sfemu_current_sense sense;
+  TEST_ASSERT(sfemu_current_init(&sense, &params) == 0);
+  params.adc_bits = -1;
+  TEST_CHECK(sfemu_current_init(&sense, &params) == -1);
+  params.adc_bits = 17;
+  TEST_CHECK(sfemu_current_init(&sense, &params) == -1);
+  params.adc_bits = 12;
+  params.adc_full_scale_v = NAN;
+  TEST_CHECK(sfemu_current_init(&sense, &params) == -1);
+  TEST_CHECK(sense.params.adc_bits == 12);
+  TEST_CHECK(sense.params.adc_full_scale_v == 3.3);
+}
+
+TEST_LIST = {{"invalid ADC parameters", test_init_rejects_invalid_adc},
+             {"move table at full duty", test_table_at_full_duty},
              {"partial duty scales the reading", test_partial_duty_scales_the_reading},
              {"unramped start reads the inrush", test_unramped_start_reads_the_inrush},
              {"ramped start reads the peak", test_ramped_start_reads_the_peak},

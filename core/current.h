@@ -14,12 +14,9 @@
  *     full-duty move: about 89 mA (33 mm) or 130 mA (200 mm)
  *     stall: about 1.0 A              (the driver's current limit)
  *
- * The model reports the table current for the phase the motor is in, times
- * the duty, as raw ADC counts: coast and brake read zero (the current
- * recirculates inside the driver), turning reads the move table entry for
- * the duty, a shaft held at rest under drive reads the stall entry after the
- * stall timeout, and a fresh start reads the start entry for the
- * configurable inrush window. Stall and jam are reported separately so the
+ * Coast and brake read zero. Start and move entries scale with drive duty.
+ * A shaft held at rest under drive reads the current limit during the PWM
+ * on-time. The stall flag asserts after the timeout. Stall and jam are reported separately so the
  * firmware's stall and overcurrent logic can feed off them: stall is a
  * shaft held at rest under drive, jam is a stall after movement.
  */
@@ -62,7 +59,9 @@ typedef struct sfemu_current_sense {
 } sfemu_current_sense;
 
 void sfemu_current_params_default(sfemu_current_params *params);
-void sfemu_current_init(sfemu_current_sense *sense, const sfemu_current_params *params);
+bool sfemu_current_params_valid(const sfemu_current_params *params);
+/* Returns -1 for invalid parameters and leaves the sense unchanged. */
+int sfemu_current_init(sfemu_current_sense *sense, const sfemu_current_params *params);
 
 /* One sense update over dt_ns of virtual time, reading the motor. The ramped
    flag tells the sense whether the firmware's commanded start ramps (a move
