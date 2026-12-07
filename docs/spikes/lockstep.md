@@ -59,21 +59,30 @@ round loop), so the numbers include the module processes' work and the hub's.
 
 ## Reading
 
-1. **Grant granularity dominates; module count does not.** At a fixed module
-   count, batching buys 9 to 10 times the throughput. Fine grants cost about
-   2 ms per lockstep round end to end, and that floor is the grant-round
-   handshake (two hops through the socketpair plus the hub's service loop
-   poll slice), not the event volume: the 1-module and 100-module fine runs
-   cost nearly the same per round. Batched runs grow roughly linearly with
-   the byte volume: 25,000 events in 0.58 s and 2,500,000 events in 4.4 s.
+1. **Grant granularity is the first-order cost, and module count adds to
+   it.** At a fixed module count batching always wins, but by less as modules
+   are added: 9.3 times the throughput at 1 module, falling to 3.8 times at
+   100 (wall 5,415 against 584 ms, then 16,717 against 4,377 ms). Per round,
+   a fine grant costs 2.17 ms at 1 module, which is the floor set by the
+   grant-round handshake (two hops through the socketpair plus the hub's
+   service loop poll slice), and 6.69 ms at 100 modules: it grows 3.1 times
+   across the sweep, the handshakes of more modules adding up. A batched
+   round costs 2.34 ms at 1 module and 17.51 ms at 100, growing 7.5 times,
+   because each round now also carries the events of the whole batch for
+   every module. That volume is cheap per event: the batched cost per event
+   falls from 23.4 us at 1 module to 1.75 us at 100 as the handshake
+   amortises over more events, so total time grows far more slowly than the
+   25,000 to 2,500,000 events (0.58 s to 4.4 s).
 2. **At the scenario sizes that matter, batched pacing is comfortably above
    interactive speed.** A 21-row re-sort scenario spans a few virtual
    seconds of bus activity; at 100 modules the batched spike sustained
    0.23 virtual seconds per wall second at the full 250 kbps bus load. With
    bus-speed scaling (0.25x to 50x per the clock), a scenario that needs
    faster-than-real-time progress can batch wider (40 ms grants, 1,000 bus
-   bytes: the same round cost spread over ten times the bytes) or pace to a
-   wall-clock target.
+   bytes): the handshake part of the round is the same, spread over ten times
+   the bytes, though the per-round cost still rises with the events it
+   carries, as the figures above show for 100 modules. Pace to a wall-clock
+   target if the width needed would make the rounds too long.
 3. **Fine-grained grants are still valuable in one place:** the last stretch
    of a scenario needs sub-millisecond precision for settling checks. Batched
    grants can coexist with fine grants: grant 4 ms chunks while the drum is
@@ -94,9 +103,11 @@ round loop), so the numbers include the module processes' work and the hub's.
   several rounds of local time ahead of the reports it has absorbed;
   the protocol needs no change - the hub simply issues the next grant before
   the previous one is fully drained. The batched numbers show the handshake
-  dominates: with lookahead the 2 ms-per-round floor applies to every 4 ms
-  batch instead of every round, which trends toward real-time for walls of
-  any size. P5.4's runner should implement lookahead scheduling on top of
+  dominates at small module counts: with lookahead the per-round floor (about
+  2 ms at 1 module, about 7 ms for fine rounds at 100) applies to every 4 ms
+  batch instead of every round, which trends toward real-time at the scales
+  measured. At 100 modules the event volume is the larger share of a batched
+  round, so lookahead helps less there and the widening rule matters more. P5.4's runner should implement lookahead scheduling on top of
   the existing protocol.
 - **Batching (recommended, adopted here).** 4 ms grants already beat fine
   grants by an order of magnitude; wider batches scale linearly. The scenario
