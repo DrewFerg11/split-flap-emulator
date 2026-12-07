@@ -94,16 +94,19 @@ void sfemu_motor_step(sfemu_motor *motor, vclock_time_t dt_ns) {
   const double old_speed = motor->speed_rad_s;
   double new_speed = old_speed + angular_acceleration * dt;
 
-  /* A braking torque that would cross zero leaves the shaft at rest unless
-   * the drive torque points the new way with more than break-away torque. */
+  /* Braking or friction that would carry the speed through zero leaves the
+   * shaft at rest, unless the drive torque points the new way with more than
+   * break-away torque. Braking opposes the motion, so while the shaft turns
+   * forward its torque is negative: the condition is on the torque not
+   * exceeding break-away in the new direction, not on its sign. */
   if (old_speed > 0.0 && new_speed <= 0.0) {
     const double drive_now = motor->mode == SFEMU_MOTOR_COAST ? 0.0 : drive_torque;
-    if (drive_now >= 0.0 && fabs(drive_now) <= p->static_friction_nm) {
+    if (drive_now >= -p->static_friction_nm) {
       new_speed = 0.0;
     }
   } else if (old_speed < 0.0 && new_speed >= 0.0) {
     const double drive_now = motor->mode == SFEMU_MOTOR_COAST ? 0.0 : drive_torque;
-    if (drive_now <= 0.0 && fabs(drive_now) <= p->static_friction_nm) {
+    if (drive_now <= p->static_friction_nm) {
       new_speed = 0.0;
     }
   }

@@ -125,6 +125,42 @@ static void test_brake_shorts_and_decays_analytically(void) {
   TEST_CHECK(fabs(sfemu_motor_speed_rad_s(&motor) - expected) < 0.02 * fabs(expected));
 }
 
+/* Braking and coasting bring a turning shaft to rest and stop there: the
+ * speed never goes through zero into reverse, whatever the step size. */
+static void test_brake_and_coast_stop_without_reversing(void) {
+  const vclock_time_t steps_ns[] = {DT_NS, 200000LL, 5000000LL};
+  const sfemu_motor_mode modes[] = {SFEMU_MOTOR_BRAKE, SFEMU_MOTOR_COAST};
+  for (size_t s = 0; s < 3; s++) {
+    for (size_t m = 0; m < 2; m++) {
+      sfemu_motor_params params;
+      sfemu_motor_params_default(&params);
+      sfemu_motor motor;
+      sfemu_motor_init(&motor, &params);
+      sfemu_motor_set_drive(&motor, 1.0);
+      step_for(&motor, 3000);
+      TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 100.0);
+
+      if (modes[m] == SFEMU_MOTOR_BRAKE) {
+        sfemu_motor_brake(&motor);
+      } else {
+        sfemu_motor_coast(&motor);
+      }
+      int reversed = 0;
+      for (long i = 0; i < 4000000 && sfemu_motor_speed_rad_s(&motor) != 0.0; i++) {
+        sfemu_motor_step(&motor, steps_ns[s]);
+        if (sfemu_motor_speed_rad_s(&motor) < 0.0) {
+          reversed = 1;
+          break;
+        }
+      }
+      if (!TEST_CHECK(!reversed && sfemu_motor_speed_rad_s(&motor) == 0.0)) {
+        TEST_MSG("step %lld ns mode %d: speed %.9g", (long long)steps_ns[s], (int)modes[m],
+                 sfemu_motor_speed_rad_s(&motor));
+      }
+    }
+  }
+}
+
 static void test_coast_overshoots_brake(void) {
   sfemu_motor_params params;
   frictionless_params(&params);
@@ -168,10 +204,12 @@ static void test_coast_overshoots_brake(void) {
   }
 }
 
-TEST_LIST = {{"stall current and rest with stiction", test_stall_current_and_rest_with_stiction},
-             {"half duty starts from rest", test_half_duty_starts_from_rest},
-             {"no-load speed matches analytic", test_no_load_speed_matches_analytic},
-             {"duty maps to terminal voltage", test_duty_maps_to_terminal_voltage},
-             {"brake shorts and decays analytically", test_brake_shorts_and_decays_analytically},
-             {"coast overshoots brake", test_coast_overshoots_brake},
-             {NULL, NULL}};
+TEST_LIST = {
+    {"stall current and rest with stiction", test_stall_current_and_rest_with_stiction},
+    {"half duty starts from rest", test_half_duty_starts_from_rest},
+    {"no-load speed matches analytic", test_no_load_speed_matches_analytic},
+    {"duty maps to terminal voltage", test_duty_maps_to_terminal_voltage},
+    {"brake shorts and decays analytically", test_brake_shorts_and_decays_analytically},
+    {"brake and coast stop without reversing", test_brake_and_coast_stop_without_reversing},
+    {"coast overshoots brake", test_coast_overshoots_brake},
+    {NULL, NULL}};
