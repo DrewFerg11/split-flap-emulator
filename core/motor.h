@@ -12,8 +12,9 @@
  * the winding resistance. Torque is back-EMF constant times current.
  *
  * Static friction makes the start-up threshold emerge: below the break-away
- * torque the motor stays at rest, which reproduces the bench behaviour
- * (about a quarter duty did not start from rest, half duty did). Kinetic
+ * torque the motor stays at rest, so a duty too low to move the drum stalls
+ * it, as it does on the bench. The default is set so the firmware's slow
+ * duty (20 %) breaks away with margin; see sfemu_motor_params_default. Kinetic
  * friction acts while turning. A step that would carry the speed through zero
  * clamps to rest, however long the step; whether the drive then breaks away
  * the other way is decided by the next step, at zero speed, against the
@@ -68,8 +69,8 @@ typedef struct sfemu_motor {
   bool valid;
 } sfemu_motor;
 
-/* The bench defaults: 12 V rail, and a break-away friction tuned so that a
- * quarter duty does not start from rest while half duty does. */
+/* The bench defaults: 12 V rail, and friction set so that a 20 % duty starts
+ * from rest with margin, even for the worst module the variation allows. */
 void sfemu_motor_params_default(sfemu_motor_params *params);
 
 /* Whether a parameter set is usable: every number finite, a supply and

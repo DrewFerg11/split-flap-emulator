@@ -124,10 +124,10 @@ static void test_stall_reports_the_driver_limit(void) {
   sfemu_current_sense sense;
   sfemu_current_init(&sense, &params);
 
-  /* A quarter duty cannot break the stiction away, so the shaft stays at
-     rest under drive; the sense reads the driver's limit during on-time
-     and the stall condition arrives after the timeout. */
-  sfemu_motor_set_drive(&motor, 0.25);
+  /* A 5 % duty cannot break the stiction away, so the shaft stays at rest
+     under drive; the sense reads the driver's limit during on-time and the
+     stall condition arrives after the timeout. */
+  sfemu_motor_set_drive(&motor, 0.05);
   uint16_t raw = 0;
   bool stalled = false;
   for (long i = 0; i < 150; i++) {
@@ -160,9 +160,10 @@ static void test_jam_is_a_stall_after_motion(void) {
   }
   TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 0.0);
   sfemu_motor_set_drive(&motor, 0.02);
-  /* The coast-down to a stop runs for about the mechanical time constant
-     (2.6 s at these parameters), then the stall clock and the jam latch. */
-  for (long i = 0; i < 4000; i++) {
+  /* The run-down to a stop takes a few mechanical time constants (2.4 s
+     each at these parameters; about 5 s from this speed), then the stall
+     clock and the jam latch. */
+  for (long i = 0; i < 8000; i++) {
     sfemu_motor_step(&motor, MS_NS);
     sfemu_current_sense_update(&sense, &motor, true, MS_NS);
     jammed = sfemu_current_sense_is_jammed(&sense) || jammed;

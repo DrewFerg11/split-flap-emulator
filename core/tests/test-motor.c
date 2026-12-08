@@ -32,25 +32,70 @@ static void test_stall_current_and_rest_with_stiction(void) {
   sfemu_motor motor;
   sfemu_motor_init(&motor, &params);
 
-  sfemu_motor_set_drive(&motor, 0.25);
+  sfemu_motor_set_drive(&motor, 0.05);
   sfemu_motor_step(&motor, DT_NS);
   /* Locked-rotor current is terminal voltage over winding resistance. */
-  TEST_CHECK(fabs(sfemu_motor_current_amps(&motor) - (0.25 * 12.0 / 6.0)) < 0.01);
-  /* Break-away torque at a quarter duty is 5.5 mNm: below 8 mNm. */
+  TEST_CHECK(fabs(sfemu_motor_current_amps(&motor) - (0.05 * 12.0 / 6.0)) < 0.01);
+  /* A 5 % duty applies 1.1 mNm, below the 2.5 mNm break-away torque (and
+   * below even the weakest friction a module's +-10 % draw leaves). */
   step_for(&motor, 2000);
   TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0);
   TEST_CHECK(sfemu_motor_angle_rad(&motor) == 0.0);
 }
 
-static void test_half_duty_starts_from_rest(void) {
+/* The firmware's duties: slow 20 %, home 25 % and fast 40 %. Every move and
+ * every homing starts at the slow duty, so 20 % has to break away. */
+static void test_firmware_default_duties_start_from_rest(void) {
+  const double duties[] = {0.20, 0.25, 0.40};
+  for (size_t i = 0; i < sizeof(duties) / sizeof(duties[0]); i++) {
+    sfemu_motor_params params;
+    sfemu_motor_params_default(&params);
+    sfemu_motor motor;
+    sfemu_motor_init(&motor, &params);
+
+    sfemu_motor_set_drive(&motor, duties[i]);
+    step_for(&motor, 500);
+    if (!TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 0.0)) {
+      TEST_MSG("duty %.2f did not break away", duties[i]);
+    }
+  }
+}
+
+/* The start-up threshold is exactly where static friction equals the applied
+ * torque ke * duty * V / R: just under it the shaft holds, just over it
+ * turns. This ties the behaviour to the parameters rather than to a duty. */
+static void test_breakaway_threshold_is_static_friction_over_torque_per_duty(void) {
   sfemu_motor_params params;
   sfemu_motor_params_default(&params);
-  sfemu_motor motor;
-  sfemu_motor_init(&motor, &params);
+  const double torque_per_duty = params.back_emf_vs_rad * params.supply_volts / params.winding_ohms;
+  const double threshold = params.static_friction_nm / torque_per_duty;
+  /* The default sits well below the firmware's 20 % slow duty and above
+   * zero, so a stalled drive is still possible. */
+  TEST_CHECK(threshold > 0.05);
+  TEST_CHECK(threshold < 0.20 / 1.4);
 
-  sfemu_motor_set_drive(&motor, 0.5);
-  step_for(&motor, 500);
-  TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 0.0);
+  const double factors[] = {0.98, 1.02};
+  for (int i = 0; i < 2; i++) {
+    sfemu_motor motor;
+    sfemu_motor_init(&motor, &params);
+    sfemu_motor_set_drive(&motor, threshold * factors[i]);
+    step_for(&motor, 500);
+    TEST_CHECK((sfemu_motor_speed_rad_s(&motor) > 0.0) == (i == 1));
+  }
+}
+
+/* Running friction never exceeds break-away friction, and a running shaft
+ * needs less than a stopped one to be driven: the default is consistent with
+ * the bench running torque of about ke * 89 mA = 1 mNm (core/current.h). */
+static void test_default_friction_ordering_and_running_torque(void) {
+  sfemu_motor_params params;
+  sfemu_motor_params_default(&params);
+  TEST_CHECK(params.kinetic_friction_nm <= params.static_friction_nm);
+  TEST_CHECK(params.kinetic_friction_nm > 0.0);
+  const double running_nm = params.back_emf_vs_rad * 0.089;
+  TEST_CHECK(params.kinetic_friction_nm <= running_nm);
+  TEST_CHECK(params.kinetic_friction_nm >= 0.5 * running_nm);
+  TEST_CHECK(params.viscous_nm_s_rad <= 5.0e-6);
 }
 
 static void test_no_load_speed_matches_analytic(void) {
@@ -183,11 +228,11 @@ static void test_large_step_brake_and_coast_clamp_to_rest(void) {
       step_for(&motor, 400000);
       TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 100.0);
 
-      /* With bench friction a brake at saturated speed crosses zero within two
-       * seconds, short of the 2.6 s mechanical time constant; without friction
-       * it takes a step longer than the time constant. Friction alone, coasting,
-       * needs far longer still. */
-      vclock_time_t big_step = bench ? 2000000000LL : 5000000000LL;
+      /* A brake at saturated speed decelerates at about 440 rad/s^2 with bench
+       * friction, so a step of a few seconds crosses zero; without friction
+       * it takes a step longer than the 2.6 s mechanical time constant. Both
+       * use five seconds. Friction alone, coasting, needs far longer still. */
+      vclock_time_t big_step = 5000000000LL;
       if (coast) {
         sfemu_motor_coast(&motor);
         big_step = 100000000000LL;
@@ -298,7 +343,11 @@ static void test_coast_overshoots_brake(void) {
 
 TEST_LIST = {
     {"stall current and rest with stiction", test_stall_current_and_rest_with_stiction},
-    {"half duty starts from rest", test_half_duty_starts_from_rest},
+    {"firmware default duties start from rest", test_firmware_default_duties_start_from_rest},
+    {"break-away threshold is static friction over torque per duty",
+     test_breakaway_threshold_is_static_friction_over_torque_per_duty},
+    {"default friction ordering and running torque",
+     test_default_friction_ordering_and_running_torque},
     {"no-load speed matches analytic", test_no_load_speed_matches_analytic},
     {"duty maps to terminal voltage", test_duty_maps_to_terminal_voltage},
     {"brake shorts and decays analytically", test_brake_shorts_and_decays_analytically},
