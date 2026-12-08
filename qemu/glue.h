@@ -38,9 +38,24 @@ struct sfemu_glue_qemu {
  * refuses a configuration whose pointer width would change that. */
 #define SFEMU_QEMU_TIMER_STORAGE 128
 
-/* Build the bus, the ENUM row of `module_count` stand-in modules and the
- * attachment. Returns 0, or -1 on failure (nothing is left allocated). */
-int sfemu_glue_start(const struct sfemu_glue_qemu *qemu, size_t module_count);
+/* What to attach to the controller's bus. Exactly one of the two module
+ * sources is set. */
+struct sfemu_glue_config {
+  /* Protocol-level stand-in modules in one ENUM row (stub-modules.h). */
+  size_t stub_modules;
+  /* Native modules: one `module_program` process per module described by the
+   * hardware JSON file (core/hwconfig.h), each given `seed`, lockstepped to
+   * QEMU's virtual clock (core/world.h). `idle_window_ns` is the widest grant
+   * while the bus is quiet (0 = the world's default). */
+  const char *hardware_path;
+  const char *module_program;
+  uint32_t seed;
+  int64_t idle_window_ns;
+};
+
+/* Build the bus, the ENUM chain, the modules and the attachment. Returns 0, or
+ * -1 on failure (nothing is left allocated; the reason is on stderr). */
+int sfemu_glue_start(const struct sfemu_glue_qemu *qemu, const struct sfemu_glue_config *config);
 void sfemu_glue_stop(void);
 
 /* The callback table to register with the library. Valid after a successful

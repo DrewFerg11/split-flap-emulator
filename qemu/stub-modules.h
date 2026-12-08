@@ -1,8 +1,8 @@
 /* Protocol-level stand-in modules for the QEMU attachment (plan phase P8.3).
  *
- * Until the native module firmware runs against the bus (P8.4), something has
- * to answer the controller so that console commands can be seen to reach a
- * module and its replies to come back. These stand-ins speak the bus protocol
+ * Without native modules (--native-modules, P8.4), something has to answer the
+ * controller so that console commands can be seen to reach a module and its
+ * replies to come back. These stand-ins speak the bus protocol
  * of the pinned firmware (shared/sfbus.h) and nothing else: they enumerate over
  * the ENUM chain, answer pings and status requests, and ignore motion
  * commands. They have no mechanics; the physical model is not behind them.

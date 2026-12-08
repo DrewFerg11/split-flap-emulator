@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -331,7 +332,61 @@ static void test_enumeration_places_modules_in_chain_order() {
   TEST_CHECK(sfemu_stub_modules_late_replies(rig.modules) == 0);
 }
 
+/* The native-module hooks: the pump hands the guest's time to the advance hook
+ * instead of settling the bus itself, and a head change reaches the head hook
+ * after the chain is updated. */
+struct HookProbe {
+  std::vector<vclock_time_t> advanced;
+  std::vector<std::pair<bool, vclock_time_t>> heads;
+  sfemu_bus *bus = nullptr;
+  sfemu_enum_chain *chain = nullptr;
+  bool chain_was_current = true;
+
+  static void advance(void *context, vclock_time_t now) {
+    auto *probe = static_cast<HookProbe *>(context);
+    probe->advanced.push_back(now);
+    /* The hook owns settling: it must leave the bus settled up to `now`. */
+    sfemu_bus_advance(probe->bus, now);
+  }
+
+  static void head(void *context, bool level, vclock_time_t now) {
+    auto *probe = static_cast<HookProbe *>(context);
+    probe->heads.push_back({level, now});
+    probe->chain_was_current = probe->chain_was_current && probe->chain->head_high == level;
+  }
+};
+
+static void test_native_hooks_replace_the_settle_and_report_the_head() {
+  Rig rig;
+  rig.start(1);
+  HookProbe probe;
+  probe.bus = &rig.bus;
+  probe.chain = &rig.chain;
+  sfemu_attach_set_advance(&rig.attach, HookProbe::advance, &probe);
+  sfemu_attach_set_head_hook(&rig.attach, HookProbe::head, &probe);
+
+  rig.now = 1 * NS_PER_MS;
+  sfemu_attach_pin(&rig.attach, ENUM_PIN, true, rig.now);
+  sfemu_attach_pin(&rig.attach, ENUM_PIN, false, rig.now + BYTE_NS);
+  REQUIRE(probe.heads.size() == 2);
+  TEST_CHECK(probe.heads[0].first && probe.heads[0].second == 1 * NS_PER_MS);
+  TEST_CHECK(!probe.heads[1].first && probe.heads[1].second == 1 * NS_PER_MS + BYTE_NS);
+  TEST_CHECK(probe.chain_was_current);
+
+  /* Only the head pin is a head change. */
+  sfemu_attach_pin(&rig.attach, DE_PIN, true, rig.now);
+  TEST_CHECK(probe.heads.size() == 2);
+
+  rig.now += BYTE_NS;
+  sfemu_attach_pump(&rig.attach, rig.now);
+  REQUIRE(probe.advanced.size() == 1);
+  TEST_CHECK(probe.advanced[0] == rig.now);
+  TEST_CHECK(rig.bus.settled == rig.now);
+}
+
 TEST_LIST = {
+    {"native hooks replace the settle and report the head",
+     test_native_hooks_replace_the_settle_and_report_the_head},
     {"instant TX bytes are re-serialised at byte time",
      test_instant_tx_is_reserialised_at_byte_time},
     {"an early driver drop does not lose the frame",

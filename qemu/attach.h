@@ -45,6 +45,15 @@ typedef void (*sfemu_attach_inject_fn)(void *context, uint8_t byte);
  * modules send the replies their listeners queued during the step. */
 typedef void (*sfemu_attach_settled_fn)(void *context, vclock_time_t now);
 
+/* Settle the world up to `now` in place of a plain bus settle: native modules
+ * run in lockstep up to that time, and the world settles the bus itself
+ * (qemu/README.md, "Native modules"). */
+typedef void (*sfemu_attach_advance_fn)(void *context, vclock_time_t now);
+
+/* The guest changed the ENUM head level at `now` (the chain is already
+ * updated): native modules' ENUM_IN inputs follow it. */
+typedef void (*sfemu_attach_head_fn)(void *context, bool level, vclock_time_t now);
+
 typedef struct sfemu_attach {
   sfemu_bus *bus;
   sfemu_enum_chain *chain;
@@ -56,6 +65,10 @@ typedef struct sfemu_attach {
   void *inject_context;
   sfemu_attach_settled_fn settled;
   void *settled_context;
+  sfemu_attach_advance_fn advance;
+  void *advance_context;
+  sfemu_attach_head_fn head;
+  void *head_context;
 
   bool driver_on;
   /* A falling edge waiting for the last queued byte to end. */
@@ -76,6 +89,13 @@ void sfemu_attach_init(sfemu_attach *attach, sfemu_bus *bus, sfemu_enum_chain *c
 
 /* Register the after-settle hook (optional). */
 void sfemu_attach_set_settled(sfemu_attach *attach, sfemu_attach_settled_fn settled, void *context);
+
+/* Replace the pump's bus settle with `advance` (optional). The hook must leave
+ * the bus settled up to `now`. */
+void sfemu_attach_set_advance(sfemu_attach *attach, sfemu_attach_advance_fn advance, void *context);
+
+/* Register the ENUM head hook (optional). */
+void sfemu_attach_set_head_hook(sfemu_attach *attach, sfemu_attach_head_fn head, void *context);
 
 /* The guest wrote a byte to its UART at `now`. */
 void sfemu_attach_tx(sfemu_attach *attach, uint8_t value, vclock_time_t now);

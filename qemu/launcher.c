@@ -6,27 +6,39 @@
  * phase P8.3). The launcher therefore owns the entry point the library
  * deliberately leaves out.
  *
- * Without --modules the registered callbacks are placeholders that discard
- * events. With --modules N the launcher attaches the guest's UART2 and two
- * GPIOs to the bus model with N protocol-level stand-in modules (qemu/glue.h)
- * and runs QEMU with -icount shift=3,sleep=off, so the model and the guest
- * share one instruction-driven virtual clock.
+ * Without --modules or --native-modules the registered callbacks are
+ * placeholders that discard events. With --modules N the launcher attaches the
+ * guest's UART2 and two GPIOs to the bus model with N protocol-level stand-in
+ * modules (qemu/glue.h) and runs QEMU with -icount shift=3,sleep=off, so the
+ * model and the guest share one instruction-driven virtual clock. With
+ * --native-modules the same attachment is answered by one native module
+ * process per module of a hardware description (shims/module), which run in
+ * lockstep to that virtual clock (core/world.h): QEMU stays the clock
+ * authority.
  *
  * Usage:
  *   launcher --version [--lib PATH]
  *   launcher [--lib PATH] [--modules N] [--] <qemu arguments...>
+ *   launcher [--lib PATH] --native-modules HARDWARE.json [--module-bin PATH]
+ *            [--module-seed N] [--idle-window-us N] [--] <qemu arguments...>
  *
  * The library path comes from --lib, else $SFEMU_QEMU_LIB, else
- * libqemu-xtensa.so resolved by the dynamic loader.
+ * libqemu-xtensa.so resolved by the dynamic loader. The module program comes
+ * from --module-bin, else $SFEMU_MODULE, else the sfemu-module of the same
+ * build tree (shims/module/sfemu-module next to this program's directory).
  *
  * Exit codes: 0 success, 2 usage, 3 library or symbol could not be loaded,
- * otherwise QEMU's own exit status. */
+ * 4 a native module stopped answering, otherwise QEMU's own exit status. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <dlfcn.h>
+#include <libgen.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "abi.h"
 #include "glue.h"
@@ -147,7 +159,27 @@ static int load_library(const char *path, struct qemu_api *api) {
 
 static void usage(FILE *out) {
   fprintf(out, "usage: launcher --version [--lib PATH]\n"
-               "       launcher [--lib PATH] [--modules N] [--] <qemu arguments...>\n");
+               "       launcher [--lib PATH] [--modules N] [--] <qemu arguments...>\n"
+               "       launcher [--lib PATH] --native-modules HARDWARE.json [--module-bin PATH]\n"
+               "                [--module-seed N] [--idle-window-us N] [--] <qemu arguments...>\n");
+}
+
+/* The sfemu-module of this launcher's build tree: qemu/sfemu-qemu-launcher
+ * sits beside shims/module/sfemu-module. */
+static int find_module_program(char *out, size_t size) {
+  char self[PATH_MAX];
+  ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+  if (length <= 0)
+    return -1;
+  self[length] = '\0';
+  char *directory = dirname(self);
+  static const char *const relative[] = {"../shims/module/sfemu-module", "sfemu-module"};
+  for (size_t i = 0; i < sizeof(relative) / sizeof(relative[0]); i++) {
+    snprintf(out, size, "%s/%s", directory, relative[i]);
+    if (access(out, X_OK) == 0)
+      return 0;
+  }
+  return -1;
 }
 
 /* True when the user already chose an -icount setting. */
@@ -163,6 +195,11 @@ int main(int argc, char **argv) {
   int want_version = 0;
   int first_qemu_arg = 1;
   long module_count = 0;
+  const char *hardware = NULL;
+  const char *module_program = NULL;
+  uint32_t module_seed = 1;
+  int64_t idle_window_ns = 0;
+  char module_path[PATH_MAX];
 
   if (library == NULL || library[0] == '\0')
     library = DEFAULT_LIBRARY;
@@ -180,6 +217,26 @@ int main(int argc, char **argv) {
         fprintf(stderr, "launcher: --modules takes a count from 1 to %d\n", MAX_MODULES);
         return 2;
       }
+    } else if (strcmp(arg, "--native-modules") == 0 && first_qemu_arg + 1 < argc) {
+      hardware = argv[++first_qemu_arg];
+    } else if (strcmp(arg, "--module-bin") == 0 && first_qemu_arg + 1 < argc) {
+      module_program = argv[++first_qemu_arg];
+    } else if (strcmp(arg, "--module-seed") == 0 && first_qemu_arg + 1 < argc) {
+      char *end = NULL;
+      long seed = strtol(argv[++first_qemu_arg], &end, 10);
+      if (*end != '\0' || seed < 0 || seed > UINT32_MAX) {
+        fprintf(stderr, "launcher: --module-seed takes a number from 0 to 4294967295\n");
+        return 2;
+      }
+      module_seed = (uint32_t)seed;
+    } else if (strcmp(arg, "--idle-window-us") == 0 && first_qemu_arg + 1 < argc) {
+      char *end = NULL;
+      long width = strtol(argv[++first_qemu_arg], &end, 10);
+      if (*end != '\0' || width < 40 || width > 1000000) {
+        fprintf(stderr, "launcher: --idle-window-us takes 40 to 1000000\n");
+        return 2;
+      }
+      idle_window_ns = (int64_t)width * 1000;
     } else if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
       usage(stdout);
       return 0;
@@ -189,6 +246,15 @@ int main(int argc, char **argv) {
     } else {
       break;
     }
+  }
+  if (hardware != NULL && module_count > 0) {
+    fprintf(stderr, "launcher: --modules and --native-modules are alternatives\n");
+    return 2;
+  }
+  if (hardware == NULL && (module_program != NULL || module_seed != 1 || idle_window_ns != 0)) {
+    fprintf(stderr, "launcher: --module-bin, --module-seed and --idle-window-us need "
+                    "--native-modules\n");
+    return 2;
   }
 
   struct qemu_api api;
@@ -215,8 +281,24 @@ int main(int argc, char **argv) {
       .picsimlab_rmt_event = on_rmt_event,
   };
   const callbacks_t *callbacks = &placeholder;
-  if (module_count > 0) {
-    if (sfemu_glue_start(&api.glue, (size_t)module_count) != 0) {
+  if (module_count > 0 || hardware != NULL) {
+    struct sfemu_glue_config config = {.stub_modules = (size_t)module_count};
+    if (hardware != NULL) {
+      if (module_program == NULL)
+        module_program = getenv("SFEMU_MODULE");
+      if ((module_program == NULL || module_program[0] == '\0') &&
+          find_module_program(module_path, sizeof(module_path)) == 0)
+        module_program = module_path;
+      if (module_program == NULL || module_program[0] == '\0') {
+        fprintf(stderr, "launcher: no sfemu-module found; give --module-bin or set SFEMU_MODULE\n");
+        return 2;
+      }
+      config.hardware_path = hardware;
+      config.module_program = module_program;
+      config.seed = module_seed;
+      config.idle_window_ns = idle_window_ns;
+    }
+    if (sfemu_glue_start(&api.glue, &config) != 0) {
       fprintf(stderr, "launcher: cannot start the bus attachment\n");
       return 1;
     }
@@ -229,7 +311,8 @@ int main(int argc, char **argv) {
   /* QEMU's argv[0] names the system emulator; the rest is passed through,
    * followed by the virtual-clock setting when a bus is attached. */
   int user_args = argc - first_qemu_arg;
-  int add_icount = module_count > 0 && !has_icount(argc, argv, first_qemu_arg);
+  int add_icount =
+      (module_count > 0 || hardware != NULL) && !has_icount(argc, argv, first_qemu_arg);
   int qemu_argc = 1 + user_args + (add_icount ? 2 : 0);
   char **qemu_argv = calloc((size_t)qemu_argc + 1, sizeof *qemu_argv);
   if (qemu_argv == NULL) {

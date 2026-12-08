@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "rows": 1,
+  "modules": [
+    {
+      "row": 0,
+      "counts_per_revolution": 10856.0,
+      "hall_offset_degrees": -2.0,
+      "backlash_degrees": 0.5,
+      "uid": "0102030405060708090a0b0c"
+    },
+    {
+      "row": 0,
+      "counts_per_revolution": 10856.0,
+      "hall_offset_degrees": -1.0,
+      "backlash_degrees": 0.6,
+      "uid": "1112131415161718191a1b1c"
+    },
+    {
+      "row": 0,
+      "counts_per_revolution": 10856.0,
+      "hall_offset_degrees": -3.0,
+      "backlash_degrees": 0.4,
+      "uid": "2122232425262728292a2b2c"
+    }
+  ]
+}
