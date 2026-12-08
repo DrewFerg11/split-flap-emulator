@@ -1,7 +1,11 @@
 # Boot the controller firmware under QEMU (plan P8.2). The job restores the
 # QEMU library built by CI / QEMU Build (same cache key; it builds on a miss),
 # builds the controller for esp32dev at the pinned firmware commit, assembles
-# the flash image and runs the boot test: banner, then the help text.
+# the flash image and runs the boot test: banner, then the help text, then the
+# stand-in modules. The native-module scenario (enumerate, home and flap with
+# three module processes) runs too when the module program was built, which
+# needs a firmware tree with the module hardware seam; the pinned firmware has
+# none yet, so until the pin moves that test is reported as skipped.
 # Everything runs in the development container, since the library and the
 # launcher are built against its libraries.
 name: CI / QEMU
@@ -10,9 +14,13 @@ on:
   pull_request:
     paths:
       - "qemu/**"
+      - "core/**"
+      - "shims/**"
       - "tools/make_flash_image.py"
       - "tools/check_qemu_abi.py"
       - "tests/test_qemu_boot.py"
+      - "tests/test_qemu_native_modules.py"
+      - "tests/qemu_console.py"
       - "firmware.json"
       - "Dockerfile.dev"
       - ".github/workflows/ci-qemu.yml"
@@ -48,18 +56,27 @@ jobs:
           path: build/pio
           key: pio-${{ runner.os }}-${{ hashFiles('firmware.json', 'qemu/controller.json', 'Dockerfile.dev') }}
       - run: bash tools/dev.sh bash qemu/build-controller.sh
-      - name: Boot the controller image and check its console
+      - name: Boot the controller image and check its console, with and without native modules
         run: |
           bash tools/dev.sh bash -c '
             set -euo pipefail
             cd /workspace
             cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
             cmake --build build/release --target sfemu-qemu-launcher
+            # The module program exists only when the firmware tree has the
+            # hardware seam; the tests skip themselves when it is absent.
+            targets=$(cmake --build build/release --target help)
+            if grep -q "sfemu-module" <<< "$targets"; then
+              cmake --build build/release --target sfemu-module
+              export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
+            else
+              echo "sfemu-module not built: the firmware tree has no hardware seam"
+            fi
             python3 -m venv /tmp/venv
             /tmp/venv/bin/pip install -q "pytest>=8.4"
             export SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             export SFEMU_QEMU_SRC=/workspace/build/qemu/src
             export SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin
-            /tmp/venv/bin/pytest tests/test_qemu_boot.py -v
+            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py -v -rs -s
           '

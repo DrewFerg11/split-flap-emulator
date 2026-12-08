@@ -134,3 +134,41 @@ the protocol beyond scheduling choices:
    transport, since the hub side is identical.
 3. The hub keeps draining readable sockets to EAGAIN in client index order
    (now enforced by tests), which the burst behaviour depends on.
+
+## Addendum (plan step P8.4): the handshake floor was a poll slice
+
+Driving real module processes from QEMU's clock (`core/world.h`) showed that a
+grant round with three modules took about 5.3 ms of host time, with the
+processes nearly idle. The cause was in the hub, not in the handshake: the
+per-client read step stopped after a short read (its sign that the socket was
+drained) before dispatching the frame that read had brought in, so a small
+`REACHED` waited in the framing buffer until the next poll timed out. The poll
+slice is 5 ms, which is the "floor" the spike attributed to the two socket hops
+and the service loop (2.17 ms at one module, 6.69 ms at a hundred, in the table
+above).
+
+The read step now dispatches the buffer once more after a short read
+(`core/hub.c`, with a regression test in `core/tests/test-hub.c`). The same
+spike, a release build in the same container (wall time only; its module-CPU
+column is not meaningful for reaped children in this run):
+
+| modules | pacing | grants | wall (ms) before | wall (ms) after | virtual s per wall s after |
+|---:|---|---:|---:|---:|---:|
+| 1 | fine | 2500 | 5415 | 147 | 6.81 |
+| 1 | batched | 250 | 584 | 54 | 18.36 |
+| 10 | fine | 2500 | 6349 | 1002 | 1.00 |
+| 10 | batched | 250 | 924 | 399 | 2.51 |
+| 25 | fine | 2500 | 8061 | 2711 | 0.37 |
+| 25 | batched | 250 | 1444 | 914 | 1.09 |
+| 60 | fine | 2500 | 12096 | 6562 | 0.15 |
+| 60 | batched | 250 | 2795 | 2278 | 0.44 |
+| 100 | fine | 2500 | 16717 | 11006 | 0.09 |
+| 100 | batched | 250 | 4377 | 3849 | 0.26 |
+
+(The two runs differ in build type as well as in the fix, so read the ratios at
+one and ten modules, where the poll slice dominated, rather than the last
+digit.) At small module counts a round now costs tens of microseconds instead of
+milliseconds, so fine grants are affordable where they buy exactness: the QEMU
+world uses a window of one byte time (40 us) while the bus is busy and
+batches only while it is quiet. With a hundred modules the event volume, not the
+handshake, is the cost, as the reading above says.
