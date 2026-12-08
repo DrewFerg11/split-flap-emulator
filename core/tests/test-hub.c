@@ -327,6 +327,32 @@ static void test_input_and_grant_acknowledgement(void) {
   sfemu_hub_free(&hub);
 }
 
+/* The service call that reads a short frame also dispatches it. A lockstep
+ * round sends a grant and waits for one small REACHED; if the read that woke
+ * the poll left the frame in the buffer, the round would sit out the poll
+ * timeout (milliseconds per grant) for a message already received. */
+static void test_a_short_read_is_dispatched_by_the_call_that_made_it(void) {
+  vclock_t clock;
+  vclock_init(&clock);
+  sfemu_hub hub;
+  sfemu_hub_init(&hub, &clock);
+  char *argv0[2] = {SFEMU_TEST_ACK_PATH, NULL};
+  TEST_CHECK(sfemu_hub_add_program(&hub, "a0", SFEMU_TEST_ACK_PATH, argv0) >= 0);
+  TEST_CHECK(sfemu_hub_start(&hub) == 0);
+  TEST_CHECK(wait_for_generations(&hub, 1, 5000) == 0);
+
+  for (int round = 0; round < 20; round++) {
+    TEST_CHECK(sfemu_hub_send_advance(&hub, 0, 1000 * (round + 1)) == 0);
+    /* One call, a generous timeout: it returns when the acknowledgement
+     * arrives, and must already have counted it. */
+    TEST_CHECK(sfemu_hub_service(&hub, 5000) == 1);
+    TEST_CHECK(hub.clients[0].grants_acked == (uint64_t)(round + 1));
+  }
+
+  TEST_CHECK(sfemu_hub_shutdown(&hub, 5000) == 0);
+  sfemu_hub_free(&hub);
+}
+
 /* A reset discards the grants the previous instance owed, so the wait never
  * hangs on them; the fresh instance then acknowledges as usual. */
 static void test_reset_clears_outstanding_grants(void) {
@@ -431,6 +457,8 @@ TEST_LIST = {
      test_grant_to_a_dead_module_fails_without_killing_the_hub},
     {"record codec round trips", test_record_codec_round_trips},
     {"input and grant acknowledgement", test_input_and_grant_acknowledgement},
+    {"a short read is dispatched by the call that made it",
+     test_a_short_read_is_dispatched_by_the_call_that_made_it},
     {"reset clears outstanding grants", test_reset_clears_outstanding_grants},
     {"await grants times out for a silent client", test_await_grants_times_out_for_a_silent_client},
     {"event queue equal times by source", test_event_queue_orders_equal_times_by_source},

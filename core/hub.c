@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -305,6 +306,7 @@ static int client_read_step(sfemu_hub *hub, size_t index) {
    * byte of a recv can ever be dropped, so the frame alignment survives any
    * burst. The loop ends when the socket says nothing more is pending
    * (EAGAIN, or a short read that is normally all of it). */
+  bool drained = false;
   for (;;) {
     while (handled < SFEMU_MAX_DRAIN_PER_ROUND && client->inlen >= SFEMU_PROTOCOL_HEADER_SIZE) {
       int progressed = client_dispatch_frame(hub, client);
@@ -316,7 +318,7 @@ static int client_read_step(sfemu_hub *hub, size_t index) {
       }
       handled++;
     }
-    if (handled >= SFEMU_MAX_DRAIN_PER_ROUND) {
+    if (handled >= SFEMU_MAX_DRAIN_PER_ROUND || drained) {
       break;
     }
 
@@ -339,9 +341,13 @@ static int client_read_step(sfemu_hub *hub, size_t index) {
     }
     client->inlen += (size_t)received;
     if ((size_t)received < space) {
-      /* A short read usually means nothing more is pending right now; the
-       * next readable round picks up the rest. */
-      break;
+      /* A short read usually means nothing more is pending right now. What
+       * it brought still has to be dispatched, so go round once more without
+       * reading again: returning here would leave a complete frame sitting
+       * in the buffer until something else made the socket readable, and a
+       * lockstep round (one REACHED per grant) would wait out the poll
+       * timeout for nothing. */
+      drained = true;
     }
   }
   return handled;
