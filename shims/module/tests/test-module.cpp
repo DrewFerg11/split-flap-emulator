@@ -296,14 +296,6 @@ std::string render(const World &world) {
   return out;
 }
 
-void set_setting(World &world, uint8_t key, int32_t value) {
-  sfbus::SetMsg message;
-  message.key = key;
-  message.value = value;
-  const Reply *reply = world.exchange(5, sfbus::C_SET, &message, sizeof(message));
-  REQUIRE(reply != nullptr);
-}
-
 /* The whole scripted run: enumerate, ping, status, home. checks asserts as
  * it goes; the second pass of the determinism test runs it without. */
 std::string run_scenario(bool checks) {
@@ -388,19 +380,15 @@ std::string run_scenario(bool checks) {
   }
   world.run_until(world.t + 2 * MS);
 
-  /* Home. The bench defaults start too gently for the model's friction, so
-   * raise the homing and slow duties first, as a user would. */
-  set_setting(world, sfbus::K_SLOW, 50);
-  world.run_until(world.t + 2 * MS);
-  set_setting(world, sfbus::K_HOME, 60);
-  world.run_until(world.t + 2 * MS);
+  /* Home, with the firmware's own default duties (slow 20 %, home 25 %). */
   reply = world.exchange(5, sfbus::C_HOME);
   REQUIRE(reply != nullptr);
   if (checks) {
     sfbus::Status s;
     memcpy(&s, reply->frame.data, sizeof(s));
     TEST_CHECK(s.mode == sfbus::M_HOMING);
-    TEST_CHECK(!(s.flags & sfbus::F_FRESH));
+    /* Nothing was set, so the module still runs its compiled defaults. */
+    TEST_CHECK(s.flags & sfbus::F_FRESH);
   }
 
   sfbus::Status done = {};

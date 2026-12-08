@@ -232,13 +232,6 @@ struct Rig {
   }
 };
 
-void set_setting(Rig &rig, uint8_t address, uint8_t key, int32_t value) {
-  sfbus::SetMsg message;
-  message.key = key;
-  message.value = value;
-  REQUIRE(rig.exchange(address, sfbus::C_SET, &message, sizeof(message)) != nullptr);
-}
-
 std::string render(const Rig &rig) {
   std::string out;
   char line[160];
@@ -301,14 +294,7 @@ static void test_each_module_homes_against_its_own_hall_edge(void) {
   TEST_CHECK(rig.enumerate(false).size() == MODULES);
   rig.run_until(rig.now() + 5 * MS);
 
-  /* The bench defaults start too gently for the model's friction; raise the
-   * slow and homing duties as a user would. */
-  for (uint8_t address = 1; address <= MODULES; address++) {
-    set_setting(rig, address, sfbus::K_SLOW, 50);
-    rig.run_until(rig.now() + 2 * MS);
-    set_setting(rig, address, sfbus::K_HOME, 60);
-    rig.run_until(rig.now() + 2 * MS);
-  }
+  /* Home with the firmware's own default duties. */
   for (uint8_t address = 1; address <= MODULES; address++) {
     const Reply *reply = rig.exchange(address, sfbus::C_HOME);
     REQUIRE(reply != nullptr);

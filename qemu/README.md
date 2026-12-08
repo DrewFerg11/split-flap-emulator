@@ -245,36 +245,44 @@ Wall time of the scenario, three runs (release build, same host as above):
 
 | | run 1 | run 2 | run 3 |
 | --- | ---: | ---: | ---: |
-| launcher start to the banner and the controller's own enumeration | 5.7 s | 5.7 s | 5.7 s |
+| launcher start to the banner and the controller's own enumeration | 5.6 s | 5.7 s | 5.5 s |
 | `enum` | 0.7 s | 0.7 s | 0.7 s |
-| `home`, each of three modules | 0.9 to 1.1 s | 0.9 to 1.1 s | 0.8 to 1.1 s |
-| `f <n>`, each of three modules | 0.7 to 0.8 s | 0.7 to 0.8 s | 0.7 to 0.8 s |
-| **whole scenario** | **12.3 s** | **12.5 s** | **12.3 s** |
+| `home`, each of three modules | 0.8 to 1.3 s | 0.9 to 1.2 s | 0.8 to 1.2 s |
+| `f <n>`, each of three modules | 0.5 to 1.0 s | 0.5 to 1.0 s | 0.5 to 0.9 s |
+| **whole scenario** | **11.6 s** | **11.5 s** | **11.2 s** |
 
 The `test` self-test is not part of it: reverse drive is not modelled by the
 motor, so it cannot pass.
 
-**Finding: the firmware's bench homing duties do not start the modelled drum.**
-The model tunes break-away friction so that a quarter duty does not start the
-drum from rest (`core/motor.h`), and the firmware's bench defaults are `home` 25 %
-and `slow` 20 %. On the console `1 home` with the defaults stops with
-`STALL (no encoder counts)`; 30 % stalls too and 35 % starts. The scenario
-therefore sets `slow 50` and `home 60` on each module (`N set slow 50`,
-`N set home 60`; the controller stores the values and pushes them back after a
-module reset), as it would be tuned on a bench.
-`test_the_default_homing_duty_stalls_in_the_model` records the stall, so a change
-to the model or to the firmware's default is noticed. The hardware JSON has no
-friction field that could change this instead.
+**The firmware's default duties start the modelled drum.** `slow` 20 %, `home`
+25 % and `fast` 40 % are used as they are: the scenario sets nothing on the
+modules, and `test_the_default_duties_start_the_drum_in_the_model` fails if a
+change to the model or to the firmware's defaults stops them starting. The
+model's break-away friction is set so that the slow duty, where every move and
+every homing starts, turns the drum with margin for the module variation
+(`docs/module-model.md`, "Motor friction and the start-up threshold"). An earlier
+calibration did not start at 20 % or 25 %, and the scenario worked around it
+with `slow 50` and `home 60`.
 
 **Finding: a flap move completes, but where the drum stops is not accurate.**
 `f <n>` runs, reports `at flap <n>` and learns a brake lead, but the drum stops
-beyond the target by a varying amount: after the same homing, `1 f 5` shows flap
-5.99, `2 f 7` shows 11.75 and `3 f 12` shows 17.70, and the learned lead saturates
-at 600 counts. Homing itself finishes 0.3 to 0.9 revolutions past the hall edge.
-The drum coasts after the brake: that is the motor and drum model (and how the
-firmware's brake maps onto it), not the bus or the lockstep, and the scenario
-asserts that each move completes and names the flap asked for, not the position
-reached.
+far beyond the target. With the defaults, homing finishes 10323, 9715 and 9856
+counts past the hall edge (0.95, 0.89 and 0.91 of a revolution, modules 1 to 3),
+and after that homing `1 f 5` shows flap 16.64, `2 f 7` shows 43.19 and `3 f 12`
+shows 7.48 (errors of 11509, 6197 and 8974 counts, about 55, 30 and 43 flaps);
+the learned lead saturates at 600 counts, its cap, on all three. With the
+earlier `slow 50`, `home 60` workaround the same moves ended 1 to 6 flaps past
+the target, so this is not an effect of the duty alone. The cause is the motor
+and drum model, not the bus, the lockstep or the seam: the seam maps the
+firmware's brake onto a shorted winding correctly, and the shorted winding
+(`ke^2 * w / R`, 0.02 mNm per rad/s) plus 0.8 mNm of kinetic friction cannot
+stop a drum of 5.2e-5 kg*m^2 in anything like the 8 counts of the firmware's
+default brake lead. A drum driven one flap at 20 % and then braked runs on
+another 0.7 to 4 flaps depending on kinetic friction. `docs/module-model.md`
+("Known limit: stopping distance") gives the numbers and what would have to
+change in the model. The scenario therefore asserts that each move completes
+and names the flap asked for, not the position reached; the positions and the
+homing overshoot are recorded as test properties.
 
 **Determinism.** The modules are deterministic: the same description, seed and
 inputs give the same run (`test-world` replays one exactly). Under QEMU the
