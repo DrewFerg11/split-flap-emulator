@@ -13,4 +13,5 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 enable_testing()
 add_subdirectory(core)
+add_subdirectory(shims)
 add_subdirectory(qemu)
