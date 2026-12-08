@@ -51,3 +51,18 @@ set_target_properties(test-module-process PROPERTIES
 )
 add_test(NAME test-module-process COMMAND test-module-process)
 set_tests_properties(test-module-process PROPERTIES TIMEOUT 300)
+
+# The world library with real module processes: three modules in one ENUM row
+# under the lockstep rounds a launcher drives (plan phase P8.4).
+add_executable(test-world tests/test-world.cpp)
+target_include_directories(test-world PRIVATE
+    ${PROJECT_SOURCE_DIR}/core/tests/vendor "${fw}/shared")
+target_link_libraries(test-world PRIVATE sfemu_core)
+target_compile_definitions(test-world PRIVATE
+    SFEMU_TEST_MODULE_PATH="$<TARGET_FILE:sfemu-module>")
+add_dependencies(test-world sfemu-module)
+set_target_properties(test-world PROPERTIES
+    CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+)
+add_test(NAME test-world COMMAND test-world)
+set_tests_properties(test-world PROPERTIES TIMEOUT 600)
