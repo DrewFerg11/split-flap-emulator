@@ -300,10 +300,9 @@ agree on the module's behaviour but not on the last count of a status read.
 - **The early driver drop of the controller** (above) applies unchanged: the
   controller's frame is queued whole, and a controller that releases the driver
   before its frame has left cannot be caught in QEMU mode.
-- **Protocol version.** The native modules speak the protocol of the firmware
-  tree they are built from, the stand-ins that of the pinned tree. A tree newer
-  than the pin answers pings with 23 bytes (protocol version 5) instead of 13; the
-  pinned controller image accepts that, as the scenario shows.
-- **CI** builds no module program until the pinned firmware has the seam, so the
-  native scenario is reported as skipped there, while the stand-in tests and the
-  tests that need no module program run.
+- **Protocol version.** The controller, native modules and stand-ins use
+  the same firmware pin by default. A local module firmware override can use
+  a different protocol version from the controller image.
+
+QEMU CI builds the native module from the pinned firmware and runs the native
+scenario alongside the stand-in tests.
