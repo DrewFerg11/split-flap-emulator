@@ -254,7 +254,7 @@ static void test_ping_round_trip_timing() {
   REQUIRE(pong.size() == 1);
   TEST_CHECK(pong[0].addr == 1);
   TEST_CHECK(pong[0].cmd == (sfbus::C_PING | sfbus::REPLY));
-  TEST_CHECK(pong[0].len == sizeof(sfbus::Ping));
+  REQUIRE(pong[0].len == sizeof(sfbus::Ping));
   uint8_t encoded[sfbus::MAX_FRAME];
   const size_t reply_bytes =
       sfbus::encode(encoded, pong[0].addr, pong[0].cmd, pong[0].data, pong[0].len);
