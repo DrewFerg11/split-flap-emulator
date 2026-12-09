@@ -63,6 +63,6 @@ jobs:
             cd /workspace
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build/release --target sfemu-qemu-launcher fake-qemu
+            cmake --build build/release --target sfemu-qemu-launcher fake-qemu sfemu-module
             ctest --test-dir build/release -R launcher --output-on-failure
           '
