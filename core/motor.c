@@ -11,10 +11,23 @@ void sfemu_motor_params_default(sfemu_motor_params *params) {
   params->back_emf_vs_rad = 0.011;
   params->rotor_inertia_kgm2 = 2.0e-6;
   params->drum_inertia_kgm2 = 5.0e-5;
-  /* Break-away between the 5.5 mNm that a quarter duty can apply and the
-   * 11 mNm of a half duty: 8 mNm sits in the middle of the bench window. */
-  params->static_friction_nm = 0.008;
-  params->kinetic_friction_nm = 0.006;
+  /* Static friction: what a duty must overcome to start from rest. The
+   * module firmware drives slow decay and starts every move at its slow duty
+   * (20 %), and the bench modules start at 20 % and 25 %. At 20 % the motor
+   * applies ke * 0.2 * 12 V / 6 ohm = 4.4 mNm (3.98 mNm for the worst
+   * module the variation produces: winding +5 %, back-EMF -5 %), so 2.5 mNm
+   * (2.75 mNm with the friction draw at +10 %) starts with a margin of 1.45
+   * in that worst case. The bench only bounds this from above; nothing
+   * measured says how low a duty still starts, so the value is kept near the
+   * low side of what 20 % allows, and docs/module-model.md says which bench
+   * reading would pin it down.
+   *
+   * Kinetic friction: the table in current.h reads about 89 mA moving at full
+   * duty, which is ke * 89 mA = 1.0 mNm of running torque; viscous friction
+   * takes about 0.2 mNm of it at the speeds a drum turns at, leaving
+   * 0.8 mNm. */
+  params->static_friction_nm = 0.0025;
+  params->kinetic_friction_nm = 0.0008;
   params->viscous_nm_s_rad = 2.0e-6;
 }
 

@@ -279,7 +279,59 @@ static void test_bad_optional_keys_are_rejected(void) {
   }
 }
 
+/* Whether a module's drum turns at all within half a second of virtual time
+ * at a drive duty, from rest. */
+static int module_starts_at(const sfemu_module_truth *truth, double duty) {
+  sfemu_module module;
+  if (sfemu_module_init(&module, truth) != 0) {
+    return -1;
+  }
+  sfemu_module_set_drive(&module, duty);
+  for (int step = 0; step < 500; step++) {
+    sfemu_module_step(&module, 1000000LL);
+  }
+  return sfemu_motor_speed_rad_s(&module.motor) > 0.0;
+}
+
+/* The firmware starts every move and every homing at its slow duty (20 %),
+ * and the bench modules start there. Every module the default variation can
+ * produce must break away at that duty, including the worst corner (winding
+ * +5 %, back-EMF -5 %, friction +10 %) with margin, and none may start at a
+ * duty far below it. */
+static void test_every_module_starts_at_the_firmware_slow_duty(void) {
+  sfemu_module_desc desc;
+  sfemu_module_desc_defaults(&desc, SFEMU_SIZE_33MM);
+
+  for (uint32_t index = 0; index < 300; index++) {
+    sfemu_module_truth truth;
+    TEST_CHECK(sfemu_module_realize(&truth, &desc, 4242u, index) == 0);
+    TEST_CHECK(truth.motor.kinetic_friction_nm <= truth.motor.static_friction_nm);
+    if (!TEST_CHECK(module_starts_at(&truth, 0.20) == 1)) {
+      TEST_MSG("module %u does not start at 20 %%", index);
+    }
+    if (!TEST_CHECK(module_starts_at(&truth, 0.05) == 0)) {
+      TEST_MSG("module %u starts at 5 %%", index);
+    }
+  }
+
+  /* The worst corner of the spread, built by hand, keeps a margin of 1.3:
+   * 20 % applies at least 1.3 times the break-away torque. */
+  sfemu_module_truth worst;
+  TEST_CHECK(sfemu_module_realize(&worst, &desc, 1u, 0) == 0);
+  worst.motor = desc.motor;
+  worst.motor.winding_ohms *= 1.0 + desc.variation.winding_ohms_fraction;
+  worst.motor.back_emf_vs_rad *= 1.0 - desc.variation.back_emf_fraction;
+  worst.motor.static_friction_nm *= 1.0 + desc.variation.friction_fraction;
+  worst.motor.kinetic_friction_nm *= 1.0 + desc.variation.friction_fraction;
+  const double applied =
+      worst.motor.back_emf_vs_rad * 0.20 * worst.motor.supply_volts / worst.motor.winding_ohms;
+  TEST_CHECK(applied >= 1.3 * worst.motor.static_friction_nm);
+  TEST_CHECK(module_starts_at(&worst, 0.20) == 1);
+}
+
 TEST_LIST = {
+    {"every module starts at the firmware slow duty",
+     test_every_module_starts_at_the_firmware_slow_duty},
     {"variation reproducible and seed dependent",
      test_variation_is_reproducible_and_seed_dependent},
     {"variation stays inside the spread", test_variation_stays_inside_the_spread},
