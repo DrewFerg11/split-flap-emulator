@@ -117,7 +117,9 @@ clock; `glue.c` supplies QEMU's virtual clock and timers.
   discovery, assignment and advance, ping, and a fixed status. Replies start
   500 microseconds after the command, and discovery replies wait a further
   `slot * 2000` microseconds, as the module firmware does. They have no
-  mechanics; the physical model arrives with the native modules (P8.4).
+  mechanics; the physical model is behind the native modules (below). The
+  stand-ins stay the default: they need nothing but the launcher, so they are
+  what CI runs while the pinned firmware has no module hardware seam.
 
 ### Known limit: driver-enable dropped too early
 
@@ -136,3 +138,164 @@ where that fault is caught.
 clock lists inside `qemu_init`, and a timer initialised earlier is bound to no
 list. The launcher provides the timer's storage, so `QEMUTimer`'s layout is part
 of the recorded ABI (`abi.json`, version 2).
+
+## Native modules
+
+With `--native-modules` the same attachment is answered by the module firmware
+itself: one `sfemu-module` process per module of a hardware description
+(`shims/module`), each running the firmware's own `node.cpp` over the physical
+model, in place of the protocol-level stand-ins.
+
+```
+launcher --lib build/qemu/lib/libqemu-xtensa.so \
+         --native-modules qemu/tests/hardware-3.json \
+         [--module-bin build/<dir>/shims/module/sfemu-module] \
+         [--module-seed N] [--idle-window-us N] -- -M esp32-picsimlab ...
+```
+
+`--native-modules` takes the hardware JSON of `core/hwconfig.h` (one module per
+entry, listed row by row); `--modules` and `--native-modules` are alternatives.
+The module program comes from `--module-bin`, else `$SFEMU_MODULE`, else the
+`sfemu-module` of the launcher's own build tree. `--module-seed` is the scenario
+seed handed to every module (default 1): the same description, seed and index
+always realize the same module, UID included. The module targets exist only
+when the firmware tree has the module hardware seam (`shims/README.md`).
+
+### QEMU is the clock authority
+
+The attachment's virtual-clock timer pumps the world (`core/world.h`) with
+QEMU's virtual time. One pump grants every module process a window of local
+time, waits for all of them to reach it, applies what they reported to the bus
+model in a fixed order (driver on and off, a byte at its start bit, ENUM_OUT),
+settles the bus, and hands each module the bytes its receiver heard as stamped
+inputs. The guest's bytes and pin changes enter the bus model as before, and the
+bytes the bus delivers to the controller are injected into UART2 at wire pace.
+The ENUM head pin (GPIO18) feeds the chain: a change is stamped with the guest's
+instant and reaches the first module's ENUM_IN at exactly that instant.
+
+The modules never run ahead of QEMU: a module's window ends at or before the
+virtual time of the pump that grants it. The world is pumped at least every idle
+window while the guest runs, and every byte time (40 microseconds) while a driver
+is on or a byte is in flight.
+
+### Grant width
+
+`docs/spikes/lockstep.md` recommends batched grants, because the cost of a round
+is the handshake through every module. The world batches where that is safe and
+is exact where it matters:
+
+- **A byte on the bus ends a window.** A window never extends past the end (nor
+  across the start) of the earliest byte in flight, so a module is granted
+  exactly up to the stop bit of each byte it is about to hear and receives it
+  stamped with that very time. Every byte the controller sends, and every byte a
+  module has reported whose stop bit is still ahead, therefore reaches the other
+  modules with no delay at all.
+- **While the bus is busy, a window is one byte time.** A driver that is on, or a
+  byte in flight, means a reply may start inside the window; a window no wider
+  than one byte time makes everything one module sends reach the others (and the
+  next module's ENUM_IN) less than a byte late.
+- **While the bus is quiet, a window is the idle width** (default 1 ms, 25 byte
+  times; `--idle-window-us`). Anything a module starts inside such a window,
+  typically the first bytes of an answer 500 microseconds after a command, is
+  delivered to the controller when the window ends: late by less than the idle
+  width, with the first bytes arriving together and the rest at wire pace. A
+  module's own behaviour does not depend on the width at all (its physics step on
+  a grid of its own local time); `test-world` runs the same enumeration with a
+  200 microsecond and a 4 millisecond idle width and gets an identical trace.
+
+A grant round with three modules costs about 0.1 ms of host time in the
+development container. That is only so because of a hub fix in this change: the
+hub used to leave the frame of a short read undispatched until the next poll
+timed out, which cost a 5 ms poll slice per round and is the handshake floor the
+lockstep spike measured (an addendum there has the re-measured table). The idle
+width then trades fidelity for wall time. One run each of the console script
+"enum, six settings, three homes, six flap moves" (release build, three modules,
+the development container on a Windows host, the controller's boot of about
+4.5 s included):
+
+| idle width | 200 us | 500 us | 1000 us | 2000 us | 4000 us |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| wall time of the script | 20.5 s | 16.9 s | 16.0 s | 14.3 s | 13.9 s |
+
+The default of 1 ms keeps the first bytes of an answer within 25 byte times of
+the wire for a run about 12 % longer than with 2 ms.
+
+### Process lifecycle
+
+The launcher spawns the module processes before QEMU starts and waits for each
+to announce itself. On exit it sends every module a SHUTDOWN, waits, kills any
+straggler and reaps them, so no module outlives a clean exit; the same code runs
+from an `atexit` handler. If the launcher is killed outright, the modules see
+their socket close and leave. A module that stops answering a grant ends the run
+(exit status 4, with a message), as a controller waiting for it could never get
+an answer. The hub's reset by re-exec of a module keeps working
+(`sfemu_world_reset_module`); nothing in QEMU mode asks for it yet, since the
+module firmware has no way to reset itself.
+
+### Enumerate, home and flap with three modules
+
+`tests/test_qemu_native_modules.py` runs the real controller image against
+`qemu/tests/hardware-3.json` (three modules in one row) and types what a person
+would: `enum` places the three modules in chain order (the order of the
+hardware file, UIDs checked), `home` finds each module's hall edge, and `f <n>`
+turns each drum to a flap. It runs when `SFEMU_MODULE` names the module program
+as well as the four QEMU pieces above, and prints its wall time (`-s`).
+
+Wall time of the scenario, three runs (release build, same host as above):
+
+| | run 1 | run 2 | run 3 |
+| --- | ---: | ---: | ---: |
+| launcher start to the banner and the controller's own enumeration | 5.7 s | 5.7 s | 5.7 s |
+| `enum` | 0.7 s | 0.7 s | 0.7 s |
+| `home`, each of three modules | 0.9 to 1.1 s | 0.9 to 1.1 s | 0.8 to 1.1 s |
+| `f <n>`, each of three modules | 0.7 to 0.8 s | 0.7 to 0.8 s | 0.7 to 0.8 s |
+| **whole scenario** | **12.3 s** | **12.5 s** | **12.3 s** |
+
+The `test` self-test is not part of it: reverse drive is not modelled by the
+motor, so it cannot pass.
+
+**Finding: the firmware's bench homing duties do not start the modelled drum.**
+The model tunes break-away friction so that a quarter duty does not start the
+drum from rest (`core/motor.h`), and the firmware's bench defaults are `home` 25 %
+and `slow` 20 %. On the console `1 home` with the defaults stops with
+`STALL (no encoder counts)`; 30 % stalls too and 35 % starts. The scenario
+therefore sets `slow 50` and `home 60` on each module (`N set slow 50`,
+`N set home 60`; the controller stores the values and pushes them back after a
+module reset), as it would be tuned on a bench.
+`test_the_default_homing_duty_stalls_in_the_model` records the stall, so a change
+to the model or to the firmware's default is noticed. The hardware JSON has no
+friction field that could change this instead.
+
+**Finding: a flap move completes, but where the drum stops is not accurate.**
+`f <n>` runs, reports `at flap <n>` and learns a brake lead, but the drum stops
+beyond the target by a varying amount: after the same homing, `1 f 5` shows flap
+5.99, `2 f 7` shows 11.75 and `3 f 12` shows 17.70, and the learned lead saturates
+at 600 counts. Homing itself finishes 0.3 to 0.9 revolutions past the hall edge.
+The drum coasts after the brake: that is the motor and drum model (and how the
+firmware's brake maps onto it), not the bus or the lockstep, and the scenario
+asserts that each move completes and names the flap asked for, not the position
+reached.
+
+**Determinism.** The modules are deterministic: the same description, seed and
+inputs give the same run (`test-world` replays one exactly). Under QEMU the
+console is the other input, and the instants at which a host process delivers
+typed lines to the guest are not part of the run, so two runs of the same script
+agree on the module's behaviour but not on the last count of a status read.
+
+### Known limits
+
+- **Module output born inside a window** reaches the other receivers at the end
+  of the window (less than one byte late while the bus is busy, less than the idle
+  width while it is quiet); see "Grant width".
+- **Two head edges inside one pump** coalesce into the level the chain holds when
+  the world reaches the first edge.
+- **The early driver drop of the controller** (above) applies unchanged: the
+  controller's frame is queued whole, and a controller that releases the driver
+  before its frame has left cannot be caught in QEMU mode.
+- **Protocol version.** The native modules speak the protocol of the firmware
+  tree they are built from, the stand-ins that of the pinned tree. A tree newer
+  than the pin answers pings with 23 bytes (protocol version 5) instead of 13; the
+  pinned controller image accepts that, as the scenario shows.
+- **CI** builds no module program until the pinned firmware has the seam, so the
+  native scenario is reported as skipped there, while the stand-in tests and the
+  tests that need no module program run.

@@ -5,11 +5,14 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "attach.h"
 #include "bus.h"
 #include "enum-chain.h"
+#include "hwconfig.h"
 #include "stub-modules.h"
+#include "world.h"
 
 /* One attachment per process: QEMU's callback table has no context pointer. */
 static struct {
@@ -19,10 +22,16 @@ static struct {
   sfemu_bus bus;
   sfemu_enum_chain chain;
   sfemu_stub_modules *modules;
+  /* Native modules (instead of the stand-ins): the world owns their processes
+   * and the bus settle. */
+  bool native;
+  sfemu_world world;
+  vclock_time_t idle_ns;
   sfemu_attach attach;
   _Alignas(16) unsigned char timer[SFEMU_QEMU_TIMER_STORAGE];
   bool timer_ready;
   bool timer_armed;
+  vclock_time_t timer_at;
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 /* Pin map for the machine: element 0 is the count, then GPIO4 and GPIO18. */
@@ -38,9 +47,11 @@ static void on_timer(void *opaque);
 /* Called with the lock held. The timer is initialised on first use, not at
  * start: QEMU builds its clock lists inside qemu_init, and a timer initialised
  * before that is bound to no list. Callbacks only fire while the machine is
- * being built or running, which is after the lists exist. */
-static void arm(vclock_time_t now) {
-  if (g.timer_armed)
+ * being built or running, which is after the lists exist. The timer fires at
+ * `when` or earlier: an armed timer that is already due sooner is left alone,
+ * and a later one is pulled forward. */
+static void arm_at(vclock_time_t when) {
+  if (g.timer_armed && g.timer_at <= when)
     return;
   if (!g.timer_ready) {
     g.qemu.timer_init_full(g.timer, NULL, SFEMU_QEMU_CLOCK_VIRTUAL, SFEMU_QEMU_SCALE_NS, 0,
@@ -48,22 +59,47 @@ static void arm(vclock_time_t now) {
     g.timer_ready = true;
   }
   g.timer_armed = true;
-  g.qemu.timer_mod_ns(g.timer, (int64_t)(now + sfemu_bus_byte_ns(&g.bus)));
+  g.timer_at = when;
+  g.qemu.timer_mod_ns(g.timer, (int64_t)when);
 }
+
+static void arm(vclock_time_t now) { arm_at(now + sfemu_bus_byte_ns(&g.bus)); }
 
 static void inject(void *context, uint8_t byte) {
   (void)context;
   g.qemu.uart_receive(SFEMU_GLUE_UART_ID, &byte, 1);
 }
 
+/* The attachment's settle step in native mode: the world advances the modules
+ * and the bus together to the guest's time. A module that stops answering ends
+ * the run: the controller would otherwise wait on a bus that can never reply. */
+static void world_advance(void *context, vclock_time_t now) {
+  (void)context;
+  if (sfemu_world_advance(&g.world, now) != 0) {
+    fprintf(stderr, "launcher: a native module stopped answering at t=%lld ns\n", (long long)now);
+    exit(4);
+  }
+}
+
+static void world_head(void *context, bool level, vclock_time_t now) {
+  (void)context;
+  (void)level;
+  sfemu_world_head_changed(&g.world, now);
+}
+
 /* Virtual-clock timer: settle the bus, and keep pumping one byte time apart
- * while anything is in flight. */
+ * while anything is in flight. With native modules the pump never stops: the
+ * modules' own time must keep up with the guest's, so a quiet bus is pumped at
+ * the world's idle width. */
 static void on_timer(void *opaque) {
   (void)opaque;
   pthread_mutex_lock(&g.lock);
   g.timer_armed = false;
   vclock_time_t now = now_ns();
-  if (sfemu_attach_pump(&g.attach, now))
+  bool busy = sfemu_attach_pump(&g.attach, now);
+  if (g.native)
+    arm_at(now + (busy || sfemu_world_active(&g.world) ? sfemu_bus_byte_ns(&g.bus) : g.idle_ns));
+  else if (busy)
     arm(now);
   pthread_mutex_unlock(&g.lock);
 }
@@ -110,27 +146,148 @@ static void on_rmt_event(const uint8_t channel, const uint32_t config0, const ui
   (void)value;
 }
 
-int sfemu_glue_start(const struct sfemu_glue_qemu *qemu, size_t module_count) {
-  if (g.started || module_count == 0 || sizeof(void *) != 8)
+static void stop_at_exit(void) { sfemu_glue_stop(); }
+
+/* Read a whole file into memory; the caller frees it. */
+static char *read_file(const char *path, size_t *length) {
+  FILE *file = fopen(path, "rb");
+  if (file == NULL)
+    return NULL;
+  size_t capacity = 4096;
+  size_t used = 0;
+  char *buffer = malloc(capacity);
+  while (buffer != NULL) {
+    used += fread(buffer + used, 1, capacity - used, file);
+    if (used < capacity)
+      break;
+    capacity *= 2;
+    char *grown = realloc(buffer, capacity);
+    if (grown == NULL) {
+      free(buffer);
+      buffer = NULL;
+    } else {
+      buffer = grown;
+    }
+  }
+  fclose(file);
+  *length = used;
+  return buffer;
+}
+
+/* Describe the chain of the hardware file and spawn its modules. Row lengths
+ * come from the modules' rows, which must be listed row by row, as the chain
+ * indexes modules in row-major order. */
+static int start_native(const struct sfemu_glue_config *config) {
+  size_t length = 0;
+  char *text = read_file(config->hardware_path, &length);
+  if (text == NULL) {
+    fprintf(stderr, "launcher: cannot read %s\n", config->hardware_path);
+    return -1;
+  }
+  sfemu_hw_config hardware;
+  char error[160];
+  int loaded = sfemu_hw_load(&hardware, text, length, error, sizeof(error));
+  free(text);
+  if (loaded != 0) {
+    fprintf(stderr, "launcher: %s: %s\n", config->hardware_path, error);
+    return -1;
+  }
+
+  int status = -1;
+  size_t *rows = calloc(hardware.row_count, sizeof(*rows));
+  if (rows == NULL)
+    goto done;
+  for (uint32_t i = 0; i < hardware.module_count; i++) {
+    uint32_t row = hardware.modules[i].row;
+    if (row >= hardware.row_count || (i > 0 && row < hardware.modules[i - 1].row)) {
+      fprintf(stderr, "launcher: %s: modules must be listed row by row\n", config->hardware_path);
+      goto done;
+    }
+    rows[row]++;
+  }
+  for (uint32_t row = 0; row < hardware.row_count; row++) {
+    if (rows[row] == 0) {
+      fprintf(stderr, "launcher: %s: row %u has no modules\n", config->hardware_path,
+              (unsigned)row);
+      goto done;
+    }
+  }
+  if (sfemu_enum_chain_init(&g.chain, rows, hardware.row_count, true) != 0)
+    goto done;
+
+  sfemu_world_options options = {.idle_window_ns = config->idle_window_ns};
+  sfemu_world_init(&g.world, &g.bus, &g.chain, &options);
+  for (uint32_t i = 0; i < hardware.module_count; i++) {
+    char index[16];
+    char seed[16];
+    char name[24];
+    snprintf(index, sizeof(index), "%u", (unsigned)i);
+    snprintf(seed, sizeof(seed), "%u", (unsigned)config->seed);
+    snprintf(name, sizeof(name), "module%u", (unsigned)i);
+    char *argv[] = {(char *)config->module_program, (char *)config->hardware_path, index, seed,
+                    NULL};
+    if (sfemu_world_add_module(&g.world, name, config->module_program, argv) != (int)i)
+      goto done;
+  }
+  if (sfemu_world_start(&g.world, 15000) != 0) {
+    fprintf(stderr, "launcher: the native modules did not start (%s)\n", config->module_program);
+    goto done;
+  }
+  g.native = true;
+  status = 0;
+done:
+  free(rows);
+  sfemu_hw_config_free(&hardware);
+  if (status != 0) {
+    sfemu_world_free(&g.world);
+    sfemu_enum_chain_free(&g.chain);
+  }
+  return status;
+}
+
+int sfemu_glue_start(const struct sfemu_glue_qemu *qemu, const struct sfemu_glue_config *config) {
+  bool native = config->hardware_path != NULL;
+  if (g.started || sizeof(void *) != 8 ||
+      (native ? config->module_program == NULL : config->stub_modules == 0))
     return -1;
   g.qemu = *qemu;
-  const size_t rows[] = {module_count};
+  g.native = false;
+  g.idle_ns =
+      config->idle_window_ns > 0 ? config->idle_window_ns : SFEMU_WORLD_DEFAULT_IDLE_WINDOW_NS;
   if (sfemu_bus_init(&g.bus, SFEMU_BUS_DEFAULT_BAUD) != 0)
     return -1;
   int controller = sfemu_bus_attach(&g.bus, NULL, NULL, false);
-  if (controller < 0 || sfemu_enum_chain_init(&g.chain, rows, 1, true) != 0) {
+  if (controller < 0) {
     sfemu_bus_free(&g.bus);
     return -1;
   }
-  g.modules = sfemu_stub_modules_create(&g.bus, &g.chain, module_count);
-  if (g.modules == NULL) {
-    sfemu_enum_chain_free(&g.chain);
-    sfemu_bus_free(&g.bus);
-    return -1;
+  if (native) {
+    if (start_native(config) != 0) {
+      sfemu_bus_free(&g.bus);
+      return -1;
+    }
+    sfemu_attach_init(&g.attach, &g.bus, &g.chain, controller, SFEMU_GLUE_PIN_DRIVER_ENABLE,
+                      SFEMU_GLUE_PIN_ENUM_HEAD, inject, NULL);
+    sfemu_attach_set_advance(&g.attach, world_advance, NULL);
+    sfemu_attach_set_head_hook(&g.attach, world_head, NULL);
+    /* The modules are processes: make sure they go whichever way the run ends. */
+    atexit(stop_at_exit);
+  } else {
+    const size_t rows[] = {config->stub_modules};
+    if (sfemu_enum_chain_init(&g.chain, rows, 1, true) != 0) {
+      sfemu_bus_free(&g.bus);
+      return -1;
+    }
+    g.modules = sfemu_stub_modules_create(&g.bus, &g.chain, config->stub_modules);
+    if (g.modules == NULL) {
+      sfemu_enum_chain_free(&g.chain);
+      sfemu_bus_free(&g.bus);
+      return -1;
+    }
+    sfemu_attach_init(&g.attach, &g.bus, &g.chain, controller, SFEMU_GLUE_PIN_DRIVER_ENABLE,
+                      SFEMU_GLUE_PIN_ENUM_HEAD, inject, NULL);
+    sfemu_attach_set_settled(&g.attach, sfemu_stub_modules_settled, g.modules);
   }
-  sfemu_attach_init(&g.attach, &g.bus, &g.chain, controller, SFEMU_GLUE_PIN_DRIVER_ENABLE,
-                    SFEMU_GLUE_PIN_ENUM_HEAD, inject, NULL);
-  sfemu_attach_set_settled(&g.attach, sfemu_stub_modules_settled, g.modules);
   g.timer_ready = false;
   g.timer_armed = false;
   g.started = true;
@@ -141,8 +298,23 @@ void sfemu_glue_stop(void) {
   if (!g.started)
     return;
   g.started = false;
-  sfemu_stub_modules_destroy(g.modules);
-  g.modules = NULL;
+  if (g.native) {
+    if (getenv("SFEMU_WORLD_STATS") != NULL) {
+      const sfemu_world_stats *s = &g.world.stats;
+      fprintf(stderr,
+              "launcher: world t=%lld ns, %llu rounds (%llu cut), %llu byte, %llu driver, "
+              "%llu enum events, %llu rejected, %llu bytes delivered to modules\n",
+              (long long)g.world.now, (unsigned long long)s->rounds,
+              (unsigned long long)s->cut_rounds, (unsigned long long)s->byte_events,
+              (unsigned long long)s->driver_events, (unsigned long long)s->enum_events,
+              (unsigned long long)s->rejected_events, (unsigned long long)s->bytes_delivered);
+    }
+    sfemu_world_free(&g.world);
+    g.native = false;
+  } else {
+    sfemu_stub_modules_destroy(g.modules);
+    g.modules = NULL;
+  }
   sfemu_enum_chain_free(&g.chain);
   sfemu_bus_free(&g.bus);
 }

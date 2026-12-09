@@ -67,6 +67,37 @@ set_tests_properties(launcher-bus-attachment PROPERTIES
     PASS_REGULAR_EXPRESSION
         "pinmap_count=2.*arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e.*rx uart2 t=[0-9]+ 0d")
 
+# Native modules: the same fake guest, answered by a real sfemu-module process
+# lockstepped to the fake virtual clock. The discover frame comes back as the
+# row head's Ping reply, 40 ms later at most, and the module is reaped when the
+# launcher exits. Present only with the module firmware seam (shims/).
+if(TARGET sfemu-module)
+    add_test(NAME launcher-native-modules
+        COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu>
+            --native-modules ${CMAKE_CURRENT_SOURCE_DIR}/tests/hardware-3.json
+            --module-bin $<TARGET_FILE:sfemu-module> -- -M esp32)
+    set_tests_properties(launcher-native-modules PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e")
+    set_tests_properties(launcher-native-modules PROPERTIES TIMEOUT 120)
+endif()
+
+# A missing module program is a usage error, not a hang.
+add_test(NAME launcher-native-missing-program
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> \
+        --native-modules ${CMAKE_CURRENT_SOURCE_DIR}/tests/hardware-3.json \
+        --module-bin /nonexistent/sfemu-module -- -M esp32 >/dev/null 2>&1; test $? -ne 0")
+
+# --modules and --native-modules are alternatives, and the native options mean
+# nothing without --native-modules.
+add_test(NAME launcher-rejects-both-module-sources
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> --modules 1 \
+        --native-modules ${CMAKE_CURRENT_SOURCE_DIR}/tests/hardware-3.json -- -M esp32 \
+        2>/dev/null; test $? -eq 2")
+add_test(NAME launcher-rejects-native-options-alone
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> \
+        --module-seed 5 -- -M esp32 2>/dev/null; test $? -eq 2")
+
 # QEMU's own exit status is the launcher's: the stand-in's main loop returns 7.
 add_test(NAME launcher-propagates-status
     COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> -- -M esp32 \

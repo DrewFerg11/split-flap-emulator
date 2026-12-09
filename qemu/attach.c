@@ -22,6 +22,17 @@ void sfemu_attach_set_settled(sfemu_attach *attach, sfemu_attach_settled_fn sett
   attach->settled_context = context;
 }
 
+void sfemu_attach_set_advance(sfemu_attach *attach, sfemu_attach_advance_fn advance,
+                              void *context) {
+  attach->advance = advance;
+  attach->advance_context = context;
+}
+
+void sfemu_attach_set_head_hook(sfemu_attach *attach, sfemu_attach_head_fn head, void *context) {
+  attach->head = head;
+  attach->head_context = context;
+}
+
 /* Nothing may be queued before the settled horizon; a guest event that the
  * glue reports slightly early is moved up to it, and counted. */
 static vclock_time_t not_before_horizon(sfemu_attach *attach, vclock_time_t time, bool count) {
@@ -53,6 +64,8 @@ void sfemu_attach_pin(sfemu_attach *attach, int pin, bool level, vclock_time_t n
   if (pin == attach->enum_head_pin) {
     if (attach->chain != NULL)
       sfemu_enum_set_head(attach->chain, level);
+    if (attach->head != NULL)
+      attach->head(attach->head_context, level, now);
     return;
   }
   if (pin != attach->driver_enable_pin)
@@ -80,7 +93,10 @@ void sfemu_attach_pin(sfemu_attach *attach, int pin, bool level, vclock_time_t n
 
 bool sfemu_attach_pump(sfemu_attach *attach, vclock_time_t now) {
   apply_fall(attach, now);
-  (void)sfemu_bus_advance(attach->bus, now);
+  if (attach->advance != NULL)
+    attach->advance(attach->advance_context, now);
+  else
+    (void)sfemu_bus_advance(attach->bus, now);
   if (attach->settled != NULL)
     attach->settled(attach->settled_context, now);
 

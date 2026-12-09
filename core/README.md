@@ -11,6 +11,11 @@ suite. Runtime sources arrive from plan phase P2.1 onward (clock, hub, seeded
 randoms); the physical model and bus model follow in P3 and P4
 (`docs/implementation-plan.md`).
 
+`world.{h,c}` joins the hub, the bus model and the ENUM chain into the lockstep
+loop that native modules run under (P8.4): whoever owns the clock calls
+`sfemu_world_advance(target)`. The QEMU launcher is the one that does so with
+QEMU's virtual time (`qemu/README.md`).
+
 Run the suites with `cmake --preset asan-ubsan`, `cmake --build --preset
 asan-ubsan`, `ctest --preset asan-ubsan` (the container's one-command smoke
 plus `tools/dev.sh bash` covers this too).

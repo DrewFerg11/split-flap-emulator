@@ -96,17 +96,23 @@ and the module suites run in CI with no other change (the skipped test goes
 away). The module unit tests run only when the seam is present, so the bump is
 also the moment they join CI.
 
-### Notes for the launcher (P8.4)
+### The world loop (P8.4)
 
-- Grants are per client (`sfemu_hub_send_advance`), so the launcher can batch:
-  grant every module the same wide window, wait for all `REACHED`, then route.
-  The seam's physics grid makes the result independent of the window.
-- A module hears bytes only through `INPUT`. Bytes whose transmitter is
-  scripted or known ahead (the controller's frames) can be delivered exactly;
-  bytes another module sends within a window reach the others at the next
-  window (modules ignore replies, so this changes nothing for the protocol,
-  only the bus-listener's view of module-to-module timing). A window no wider
-  than one byte time (40 us) makes module-to-module delivery exact too.
+The loop that was only in `module/tests/test-module.cpp` is now `core/world.{h,c}`
+(`sfemu_world`), and the QEMU launcher drives it from QEMU's virtual clock
+(`qemu/README.md`, "Native modules"). `module/tests/test-world.cpp` runs it with
+three module processes against a scripted controller.
+
+- Grants are per client (`sfemu_hub_send_advance`); the world grants every module
+  the same window, waits for all `REACHED`, then routes. The seam's physics grid
+  makes the result independent of the window.
+- A module hears bytes only through `INPUT`. The world ends each window at the end
+  of the earliest byte in flight, so a byte already on the bus (the controller's
+  frames, a module's reported bytes) is delivered exactly at its stop bit. Bytes
+  another module sends within a window reach the others at the end of that window
+  (modules ignore replies, so this changes nothing for the protocol, only the
+  bus-listener's view of module-to-module timing); while a driver is on or a byte
+  is in flight the window is one byte time (40 us), so that is less than a byte.
 - A reset by re-exec carries the physical state through an unlinked temporary
   file (`SFEMU_MODULE_RESUME_FD`): the microcontroller's reset does not stop the
   drum or move the ENUM_IN level.

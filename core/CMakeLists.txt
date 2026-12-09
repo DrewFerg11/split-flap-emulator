@@ -14,6 +14,7 @@ add_library(sfemu_core STATIC
     rng.c
     equeue.c
     hub.c
+    world.c
     motor.c
     drum.c
     current.c
