@@ -11,9 +11,9 @@ exist, so an ordinary ``pytest`` stays fast:
   SFEMU_MODULE  the sfemu-module executable (shims/module), built against a
                 firmware tree that has the module hardware seam
 
-The pinned firmware has no such seam yet, so CI skips these tests until the
-pin moves; build the module against a checkout that has it
-(``-DSFEMU_MODULE_FIRMWARE_DIR=...``, shims/README.md) to run them.
+CI builds the module from the pin in firmware.json. For a local run, CMake
+uses the same pin by default or accepts a firmware tree with the seam via
+``-DSFEMU_MODULE_FIRMWARE_DIR=...`` (shims/README.md).
 
 The wall time of the scenario is printed (run with ``-s`` to see it) and kept
 as a test property.
