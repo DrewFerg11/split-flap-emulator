@@ -35,6 +35,7 @@ class HardwareSerial {
 public:
   explicit HardwareSerial(int port) : port_(port) {}
   void begin(unsigned long baud, uint32_t config, int rx, int tx);
+  explicit operator bool() const { return byte_ns_ != 0; }
   int available() const;
   int read();
   size_t write(const uint8_t *data, size_t size);

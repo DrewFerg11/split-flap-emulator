@@ -6,9 +6,17 @@ interfaces. The owner supplies the clock, GPIO and byte transport. UART
 events during those advances. Settings are stored under an explicit per-run
 root. A successful write atomically replaces one blob.
 
-The pinned controller still starts a FreeRTOS bus worker and a separate
-console task. It also links ESP32 board, network, filesystem and update
-services from its runtime. Building the real controller and verifying the
-`?` boot response require a cooperative firmware entry point for this
-single-threaded runner. See the
-[firmware shim contract PR](https://github.com/DrewFerg11/split-flap/pull/80).
+The [cooperative firmware entry point](https://github.com/DrewFerg11/split-flap/pull/81)
+builds the real bus and bench console on one thread. With that firmware
+available locally, configure and run the boot check using its `firmware/`
+directory. When the firmware pin includes `bench.h`, CMake uses the pin
+automatically.
+
+```sh
+cmake --preset asan-ubsan -DSFEMU_CONTROLLER_FIRMWARE_DIR=/path/to/split-flap/firmware
+cmake --build --preset asan-ubsan
+ctest --preset asan-ubsan -R controller
+```
+
+See the [firmware shim contract](https://github.com/DrewFerg11/split-flap/pull/80)
+for the timing and platform boundaries.
