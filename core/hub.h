@@ -50,6 +50,10 @@ typedef struct sfemu_hub_client {
    * the grants the previous instance still owed. */
   uint64_t grants_sent;
   uint64_t grants_acked;
+  /* Optional physical state at the latest acknowledgement. */
+  uint32_t flaps;
+  uint32_t microflaps;
+  vclock_time_t motor_busy_until;
   /* Global time the current (possibly re-exec'd) instance booted at. */
   vclock_time_t boot;
   /* Nonzero while the process (any incarnation) should be running. */

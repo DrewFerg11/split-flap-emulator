@@ -32,6 +32,7 @@ Stats g_stats;
 int64_t g_now = 0;
 int64_t g_deadline = 0;
 int64_t g_physics = 0;
+int64_t g_motor_busy_until = 0;
 bool g_owed = false;
 
 /* Pins and peripherals. */
@@ -84,7 +85,12 @@ void drain_inputs() {
 
 /* ---- motor drive ---- */
 
+bool motor_busy() {
+  return g_module.motor.mode == SFEMU_MOTOR_DRIVE || g_module.motor.speed_rad_s != 0.0;
+}
+
 void apply_pwm() {
+  const bool was_busy = motor_busy();
   const uint32_t top = PWM_PERIOD;
   const uint32_t c1 = g_pwm[1];
   const uint32_t c2 = g_pwm[2];
@@ -100,6 +106,8 @@ void apply_pwm() {
   } else {
     sfemu_motor_coast(&g_module.motor);
   }
+  if (was_busy || motor_busy())
+    g_motor_busy_until = g_now;
 }
 
 /* ---- the model ---- */
@@ -157,7 +165,10 @@ void run_to(int64_t target) {
   while (g_now < target) {
     const int64_t grid_end = g_physics + g_step_ns;
     if (grid_end <= target) {
+      const bool was_busy = motor_busy();
       physics_step(g_physics, g_step_ns);
+      if (was_busy || motor_busy())
+        g_motor_busy_until = grid_end;
       g_physics = grid_end;
       if (grid_end > g_now) {
         g_now = grid_end;
@@ -210,6 +221,7 @@ void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step
   g_now = 0;
   g_deadline = 0;
   g_physics = 0;
+  g_motor_busy_until = 0;
   g_owed = false;
   g_led = false;
   g_enum_out = false;
@@ -236,6 +248,7 @@ void push_input(int64_t at_ns, const sfemu_record &record) {
 }
 
 int64_t now_ns() { return g_now; }
+int64_t motor_busy_until() { return motor_busy() ? g_now : g_motor_busy_until; }
 
 void advance(int64_t dt_ns) {
   if (dt_ns > 0) {

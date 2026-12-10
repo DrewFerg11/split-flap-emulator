@@ -19,6 +19,11 @@ on:
       - "tests/test_qemu_boot.py"
       - "tests/test_qemu_native_modules.py"
       - "tests/qemu_console.py"
+      - "tests/test_scenario*.py"
+      - "src/split_flap_emulator/scenario.py"
+      - "src/split_flap_emulator/qemu_console.py"
+      - "scenarios/**"
+      - "pyproject.toml"
       - "firmware.json"
       - "Dockerfile.dev"
       - ".github/workflows/ci-qemu.yml"
@@ -64,10 +69,10 @@ jobs:
             export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
             test -x "$SFEMU_MODULE"
             python3 -m venv /tmp/venv
-            /tmp/venv/bin/pip install -q "pytest>=8.4"
+            /tmp/venv/bin/pip install -q -e ".[dev]"
             export SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             export SFEMU_QEMU_SRC=/workspace/build/qemu/src
             export SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin
-            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py -v -rs -s
+            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py -v -rs -s
           '

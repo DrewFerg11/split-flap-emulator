@@ -7,6 +7,7 @@ name = "split_flap_emulator"
 description = "Runs the real split-flap controller and module firmware against a model of the display hardware"
 readme = "README.md"
 requires-python = ">=3.11"
+dependencies = ["PyYAML>=6.0.2,<7"]
 license = "GPL-2.0-only"
 keywords = ["split-flap", "emulator", "firmware", "hardware-in-the-loop"]
 classifiers = [

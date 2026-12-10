@@ -82,18 +82,17 @@ uint16_t sfemu_drum_encoder_count16(const sfemu_drum *drum) {
 
 bool sfemu_drum_hall_low(const sfemu_drum *drum) { return drum_hall(drum); }
 
-int32_t sfemu_drum_flap_index(const sfemu_drum *drum) {
+double sfemu_drum_flap_position(const sfemu_drum *drum) {
   double position = drum_deg_mod(drum) - drum->params.hall_edge_to_flap0_deg;
   position = fmod(position, SFEMU_DRUM_DEG_2PI);
   if (position < 0.0) {
     position += SFEMU_DRUM_DEG_2PI;
   }
-  const double per_flap = SFEMU_DRUM_DEG_2PI / (double)drum->params.flaps;
-  int32_t flap = (int32_t)floor(position / per_flap);
-  if (flap < 0) {
-    flap += drum->params.flaps;
-  }
-  return flap % drum->params.flaps;
+  return position / (SFEMU_DRUM_DEG_2PI / (double)drum->params.flaps);
+}
+
+int32_t sfemu_drum_flap_index(const sfemu_drum *drum) {
+  return (int32_t)floor(sfemu_drum_flap_position(drum)) % drum->params.flaps;
 }
 
 int sfemu_drum_quadrature_state(const sfemu_drum *drum) {

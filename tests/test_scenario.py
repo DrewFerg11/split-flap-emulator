@@ -1,0 +1,97 @@
+from collections import deque
+from textwrap import dedent
+
+import pytest
+
+from split_flap_emulator.scenario import Drum, Executor, ScenarioError, ScenarioFailure, load
+
+
+def write_scenario(tmp_path, steps, **defaults):
+    path = tmp_path / "scenario.yaml"
+    fields = "".join(f"{key}: {value}\n" for key, value in defaults.items())
+    path.write_text(f"schema: 1\nname: example\n{fields}steps:\n{dedent(steps)}", encoding="utf-8")
+    return path
+
+
+class Wall:
+    def __init__(self, position=51.9):
+        self.lines = deque(["banner", "3 modules placed"])
+        self.position = position
+        self.calls = []
+
+    def send(self, command):
+        self.calls.append(("send", command))
+
+    def receive(self, timeout_s):
+        return self.lines.popleft() if self.lines else None
+
+    def advance(self, duration_ms, timeout_s):
+        self.calls.append(("advance", duration_ms))
+
+    def wait_settled(self, quiet_ms, timeout_s):
+        self.calls.append(("settled", quiet_ms))
+
+    def drum(self, module, timeout_s):
+        self.calls.append(("drum", module))
+        return Drum(self.position, 52)
+
+    def schedule_fault(self, module, kind, at_ms, timeout_s):
+        self.calls.append(("fault", module, kind, at_ms))
+
+
+def test_executes_actions_in_order(tmp_path):
+    path = write_scenario(
+        tmp_path,
+        """
+        - send: enum
+        - wait_for: 3 modules placed
+        - assert_console: 3 modules placed
+        - inject_fault: {module: 1, kind: jam, at_ms: 300}
+        - advance: 400
+        - wait_settled:
+        - assert_flap: {module: 1, flap: 0, tolerance_flaps: 0.2}
+        """,
+        quiet_ms=45,
+    )
+    wall = Wall()
+    executor = Executor(wall)
+    executor.run(load(path))
+    assert executor.transcript == ["banner", "3 modules placed"]
+    assert wall.calls == [
+        ("send", "enum"),
+        ("fault", 1, "jam", 300),
+        ("advance", 400),
+        ("settled", 45),
+        ("drum", 1),
+    ]
+
+
+def test_reports_physical_error_with_step_context(tmp_path):
+    scenario = load(write_scenario(tmp_path, "- assert_flap: {module: 1, flap: 0}"))
+    with pytest.raises(ScenarioFailure, match=r"example, step 1 .*expected flap 0.*51.500"):
+        Executor(Wall(51.5)).run(scenario)
+
+
+def test_console_timeout_includes_transcript(tmp_path):
+    scenario = load(write_scenario(tmp_path, "- wait_for: selected module"))
+    with pytest.raises(ScenarioFailure, match="step 1 .*selected module") as err:
+        Executor(Wall()).run(scenario)
+    assert "3 modules placed" in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("steps", "message"),
+    [
+        ("- send: [enum]", "steps[1].send"),
+        ("- advance: true", "steps[1].advance"),
+        ("- wait_settled: 0", "steps[1].wait_settled"),
+        ("- assert_flap: {module: 1, flap: 0, tolerance_flaps: .nan}", "tolerance_flaps"),
+        ("- inject_fault: {module: 0, kind: jam, at_ms: 0}", "steps[1].inject_fault.module"),
+        ("- send: enum\n  send: home", "duplicate key 'send'"),
+        ("- send: !!python/object:os.system {}", "could not determine a constructor"),
+    ],
+)
+def test_invalid_steps_name_the_field(tmp_path, steps, message):
+    with pytest.raises(ScenarioError) as err:
+        load(write_scenario(tmp_path, steps))
+    assert message in str(err.value)

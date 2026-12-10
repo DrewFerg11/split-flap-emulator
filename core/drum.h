@@ -74,6 +74,9 @@ bool sfemu_drum_hall_low(const sfemu_drum *drum);
 /* The flap currently in the display window, 0 to flaps-1. */
 int32_t sfemu_drum_flap_index(const sfemu_drum *drum);
 
+/* Continuous flap coordinate on the same scale as the display index. */
+double sfemu_drum_flap_position(const sfemu_drum *drum);
+
 /* The four quadrature states the encoder passes through per count quarter;
  * 0..3 in gray order (A/B bit pair). Derived, not stored. */
 int sfemu_drum_quadrature_state(const sfemu_drum *drum);
