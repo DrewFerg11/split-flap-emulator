@@ -97,8 +97,8 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
   } else if (strcmp(request, "bus") == 0) {
     length = snprintf(reply, sizeof reply, "ok %" PRIu64 " %" PRIu64, world->bus->stats.delivered,
                       world->bus->stats.collisions);
-  } else if (sscanf(request, "noise %10" SCNu64 " %7" SCNu32 " %7" SCNu32 " %7" SCNu32 " %c",
-                    &seed, &noise.drop_ppm, &noise.duplicate_ppm, &noise.bit_flip_ppm, &extra) == 4) {
+  } else if (sscanf(request, "noise %10" SCNu64 " %7" SCNu32 " %7" SCNu32 " %7" SCNu32 " %c", &seed,
+                    &noise.drop_ppm, &noise.duplicate_ppm, &noise.bit_flip_ppm, &extra) == 4) {
     if (seed > UINT32_MAX || sfemu_bus_set_noise(world->bus, (uint32_t)seed, &noise) != 0)
       length = snprintf(reply, sizeof reply, "error invalid bus noise seed or rate");
     else
