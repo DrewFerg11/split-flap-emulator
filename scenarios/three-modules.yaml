@@ -1,0 +1,22 @@
+schema: 1
+name: Three modules under QEMU
+timeout_s: 120
+steps:
+  - wait_for: selected module
+  - send: enum
+  - wait_for: 3 modules placed
+  - assert_console: "[1] position 0 in its row"
+  - assert_console: "[2] position 1 in its row"
+  - assert_console: "[3] position 2 in its row"
+  - send: 1 home
+  - wait_for: "[1] homed"
+  - send: 2 home
+  - wait_for: "[2] homed"
+  - send: 3 home
+  - wait_for: "[3] homed"
+  - send: 1 f 5
+  - wait_for: "[1] at flap 5:"
+  - send: 2 f 7
+  - wait_for: "[2] at flap 7:"
+  - send: 3 f 12
+  - wait_for: "[3] at flap 12:"
