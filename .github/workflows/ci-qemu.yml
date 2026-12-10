@@ -2,10 +2,8 @@
 # QEMU library built by CI / QEMU Build (same cache key; it builds on a miss),
 # builds the controller for esp32dev at the pinned firmware commit, assembles
 # the flash image and runs the boot test: banner, then the help text, then the
-# stand-in modules. The native-module scenario (enumerate, home and flap with
-# three module processes) runs too when the module program was built, which
-# needs a firmware tree with the module hardware seam; the pinned firmware has
-# none yet, so until the pin moves that test is reported as skipped.
+# stand-in modules. It also builds the native module from the pinned firmware
+# and runs the three-module enumerate, home and flap scenario.
 # Everything runs in the development container, since the library and the
 # launcher are built against its libraries.
 name: CI / QEMU
@@ -62,16 +60,9 @@ jobs:
             set -euo pipefail
             cd /workspace
             cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build/release --target sfemu-qemu-launcher
-            # The module program exists only when the firmware tree has the
-            # hardware seam; the tests skip themselves when it is absent.
-            targets=$(cmake --build build/release --target help)
-            if grep -q "sfemu-module" <<< "$targets"; then
-              cmake --build build/release --target sfemu-module
-              export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
-            else
-              echo "sfemu-module not built: the firmware tree has no hardware seam"
-            fi
+            cmake --build build/release --target sfemu-qemu-launcher sfemu-module
+            export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
+            test -x "$SFEMU_MODULE"
             python3 -m venv /tmp/venv
             /tmp/venv/bin/pip install -q "pytest>=8.4"
             export SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher

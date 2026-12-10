@@ -243,7 +243,7 @@ static void test_ping_round_trip_timing() {
   TEST_CHECK(sfemu_stub_modules_address(rig.modules, 0) == 1);
 
   /* A ping to the placed module: the reply's last byte reaches the guest no
-   * earlier than command end + 500 us + the reply's own 19 bytes on the wire,
+   * earlier than command end + 500 us + the reply's time on the wire,
    * and within one pump step of that. */
   rig.run_for(2 * NS_PER_MS);
   before = rig.injected.size();
@@ -254,8 +254,11 @@ static void test_ping_round_trip_timing() {
   REQUIRE(pong.size() == 1);
   TEST_CHECK(pong[0].addr == 1);
   TEST_CHECK(pong[0].cmd == (sfbus::C_PING | sfbus::REPLY));
-  TEST_CHECK(pong[0].len == sizeof(sfbus::Ping));
-  const vclock_time_t earliest = command_end + 500 * NS_PER_US + 19 * BYTE_NS;
+  REQUIRE(pong[0].len == sizeof(sfbus::Ping));
+  uint8_t encoded[sfbus::MAX_FRAME];
+  const size_t reply_bytes =
+      sfbus::encode(encoded, pong[0].addr, pong[0].cmd, pong[0].data, pong[0].len);
+  const vclock_time_t earliest = command_end + 500 * NS_PER_US + reply_bytes * BYTE_NS;
   TEST_CHECK(rig.injected.back().at >= earliest);
   TEST_CHECK(rig.injected.back().at < earliest + 2 * BYTE_NS);
   TEST_CHECK(sfemu_stub_modules_late_replies(rig.modules) == 0);

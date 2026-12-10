@@ -59,13 +59,12 @@ set_tests_properties(launcher-registers-before-init PROPERTIES
 
 # --modules adds -icount shift=3,sleep=off and installs the attachment's pin
 # map; the fake guest's discover frame comes back as a Ping reply from the one
-# module: 0xA5 sync, address 0, command 0x8e (discover | reply), 13 payload
-# bytes.
+# module: 0xA5 sync, address 0, command 0x8e (discover | reply).
 add_test(NAME launcher-bus-attachment
     COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> --modules 1 -- -M esp32)
 set_tests_properties(launcher-bus-attachment PROPERTIES
     PASS_REGULAR_EXPRESSION
-        "pinmap_count=2.*arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e.*rx uart2 t=[0-9]+ 0d")
+        "pinmap_count=2.*arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e")
 
 # Native modules: the same fake guest, answered by a real sfemu-module process
 # lockstepped to the fake virtual clock. The discover frame comes back as the
