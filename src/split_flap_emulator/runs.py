@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from split_flap_emulator import buildinfo, scenario
+from split_flap_emulator.hardware import load as load_wall
 from split_flap_emulator.qemu_console import launch_scenario
 
 
@@ -37,13 +38,16 @@ def run_case(
     *,
     mode: str,
     speed: str,
-    seed: int,
+    seed: int | None,
 ) -> tuple[int, str | None]:
     """Run QEMU with a private flash image and save artifacts on assertion failure."""
     if mode != "qemu":
         raise scenario.BackendError("native controller execution is unavailable until P5.4")
     case = scenario.load(source)
-    module_count = _module_count(hardware)
+    wall = load_wall(hardware) if hardware.suffix.lower() in {".yaml", ".yml"} else None
+    module_count = len(wall.core["modules"]) if wall else _module_count(hardware)
+    if seed is None:
+        seed = wall.seed if wall else 1
     provenance = buildinfo.load(identity)
     output.mkdir(parents=True, exist_ok=False)
     _write_json(output, "build-info.json", provenance)
@@ -63,9 +67,13 @@ def run_case(
     transport = None
     try:
         with TemporaryDirectory(prefix="sfemu-run-") as directory:
+            scratch = Path(directory)
+            if wall:
+                _write_json(scratch, "hardware.json", wall.core)
+                hardware = scratch / "hardware.json"
             with launch_scenario(
                 hardware.resolve(),
-                Path(directory) / "flash.bin",
+                scratch / "flash.bin",
                 seed,
                 realtime=speed == "realtime",
             ) as transport:

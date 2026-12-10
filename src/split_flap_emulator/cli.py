@@ -110,10 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subcommands.add_parser("run", help="run a scenario and save its artifacts")
     run.add_argument("scenario", type=Path)
-    run.add_argument("--hardware", type=Path, required=True, help="versioned hardware JSON")
+    run.add_argument("--hardware", type=Path, required=True, help="hardware YAML or core JSON")
     run.add_argument("--mode", choices=("native", "qemu"), default="qemu")
     run.add_argument("--speed", choices=("max", "realtime"), default="max")
-    run.add_argument("--seed", type=int, default=1)
+    run.add_argument("--seed", type=int, help="override the hardware seed (default 1)")
     run.add_argument("--out", type=Path, required=True, help="new output directory")
     run.add_argument(
         "--build-info",
@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
                 if path.is_file() and path.suffix in (".yaml", ".yml"):
                     print(f"{path}\t{scenario.load(path).name}")
         elif args.command == "run":
-            if not 0 <= args.seed <= 0xFFFFFFFF:
+            if args.seed is not None and not 0 <= args.seed <= 0xFFFFFFFF:
                 raise ValueError("--seed must be an unsigned 32-bit integer")
             status, error = runs.run_case(
                 args.scenario,
