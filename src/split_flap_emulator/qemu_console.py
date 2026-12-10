@@ -18,13 +18,15 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
-from split_flap_emulator.scenario import BackendError, Drum
+from split_flap_emulator.scenario import BackendError, Drum, ScenarioFailure
 
 QEMU_PIECES = ("SFEMU_QEMU_LAUNCHER", "SFEMU_QEMU_LIB", "SFEMU_QEMU_SRC", "SFEMU_FLASH_IMAGE")
 
@@ -81,7 +83,9 @@ class Console:
         self.process.stdin.flush()
 
 
-def start_launcher(flash: Path, launcher_args: list[str]) -> Console:
+def start_launcher(
+    flash: Path, launcher_args: list[str], *, pass_fds: tuple[int, ...] = ()
+) -> Console:
     """Start the launcher on a private copy of the controller image.
 
     ``launcher_args`` go before the ``--`` (``--modules N``, ``--native-modules
@@ -110,16 +114,61 @@ def start_launcher(flash: Path, launcher_args: list[str]) -> Console:
         "driver=esp32.gpio,property=strap_mode,value=0x12",
     ]
     process = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        pass_fds=pass_fds,
     )
     return Console(process)
 
 
-class QemuTransport:
-    """Scenario operations currently available through the QEMU serial console."""
+class Observation(NamedTuple):
+    time_ns: int
+    quiet_ns: int
+    flaps: int
+    microflaps: int
+    generation: int
 
-    def __init__(self, console: Console):
+
+class QemuTransport:
+    """Serial commands and model observations travel on separate channels."""
+
+    def __init__(self, console: Console, control: socket.socket):
         self.console = console
+        self.control = control
+
+    def _request(self, command: str, deadline: float) -> list[str]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ScenarioFailure(f"timed out waiting for QEMU model ({command})")
+        self.control.settimeout(remaining)
+        self.control.send(command.encode("ascii"))
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.control.settimeout(min(remaining, 0.25))
+            try:
+                fields = self.control.recv(128).decode("ascii").split()
+            except TimeoutError:
+                if self.console.process.poll() is not None:
+                    raise BackendError("QEMU exited while waiting for model state") from None
+                continue
+            if not fields or fields[0] != "ok":
+                raise BackendError(f"QEMU rejected {command!r}: {' '.join(fields[1:])}")
+            return fields[1:]
+        raise ScenarioFailure(f"timed out waiting for QEMU model ({command})")
+
+    def _state(self, deadline: float, module: int = 0) -> Observation:
+        if not 0 <= module <= 1024:
+            raise BackendError(f"module {module} is outside the supported hardware range")
+        fields = self._request(f"state {module}", deadline)
+        try:
+            return Observation(*map(int, fields))
+        except (TypeError, ValueError) as exc:
+            raise BackendError("QEMU returned malformed model state") from exc
+
+    def observe(self, timeout_s: float, module: int = 0) -> Observation:
+        """Read the current clock and idle duration, with an optional module snapshot."""
+        return self._state(time.monotonic() + timeout_s, module)
 
     def send(self, command: str) -> None:
         self.console.send(command + "\n")
@@ -128,16 +177,30 @@ class QemuTransport:
         return self.console.receive(timeout_s)
 
     def advance(self, duration_ms: int, timeout_s: float) -> None:
-        raise BackendError("virtual-clock control is unavailable through the QEMU console")
+        deadline = time.monotonic() + timeout_s
+        target = self._state(deadline).time_ns + duration_ms * 1_000_000
+        while self._state(deadline).time_ns < target:
+            time.sleep(0.001)
 
     def wait_settled(self, quiet_ms: int, timeout_s: float) -> None:
-        raise BackendError("bus and module idle state are unavailable through the QEMU console")
+        deadline = time.monotonic() + timeout_s
+        while self._state(deadline).quiet_ns < quiet_ms * 1_000_000:
+            time.sleep(0.001)
 
     def drum(self, module: int, timeout_s: float) -> Drum:
-        raise BackendError("physical drum state is unavailable through the QEMU console")
+        deadline = time.monotonic() + timeout_s
+        while True:
+            state = self._state(deadline, module)
+            if state.flaps:
+                return Drum(state.microflaps / 1_000_000, state.flaps)
+            time.sleep(0.001)
 
     def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
-        raise BackendError("fault scheduling is unavailable through the QEMU console")
+        if kind != "reset":
+            raise BackendError(f"QEMU scenario fault {kind!r} is unavailable")
+        if not 1 <= module <= 1024:
+            raise BackendError(f"module {module} is outside the supported hardware range")
+        self._request(f"reset {module} {at_ms * 1_000_000}", time.monotonic() + timeout_s)
 
 
 @contextmanager
@@ -146,18 +209,33 @@ def launch_scenario(hardware: Path, flash: Path, seed: int = 1):
     missing = missing_pieces()
     if missing:
         raise BackendError(f"QEMU requires {', '.join(missing)}")
-    console = start_launcher(flash, ["--native-modules", str(hardware), "--module-seed", str(seed)])
-    try:
-        yield QemuTransport(console)
-    finally:
-        process = console.process
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        for pipe in (process.stdin, process.stdout):
-            if pipe is not None:
-                pipe.close()
+    host, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    with host, child:
+        fd = child.fileno()
+        console = start_launcher(
+            flash,
+            [
+                "--native-modules",
+                str(hardware),
+                "--module-seed",
+                str(seed),
+                "--scenario-fd",
+                str(fd),
+            ],
+            pass_fds=(fd,),
+        )
+        child.close()
+        try:
+            yield QemuTransport(console, host)
+        finally:
+            process = console.process
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            for pipe in (process.stdin, process.stdout):
+                if pipe is not None:
+                    pipe.close()

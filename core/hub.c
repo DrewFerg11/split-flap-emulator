@@ -271,8 +271,20 @@ static int client_dispatch_frame(sfemu_hub *hub, sfemu_hub_client *client) {
     client->generations++;
     client->grants_sent = 0;
     client->grants_acked = 0;
+    client->flaps = 0;
   } else if (type == SFEMU_MSG_REACHED) {
     /* A lockstep acknowledgement: counted, never queued. */
+    if (size == SFEMU_REACHED_STATE_SIZE) {
+      const uint8_t *state = client->inbuf + SFEMU_PROTOCOL_HEADER_SIZE;
+      client->flaps = sfemu_proto_decode_u32(state);
+      client->microflaps = sfemu_proto_decode_u32(state + 4);
+      const uint64_t busy = sfemu_proto_decode_u64(state + 8);
+      if (time_ns < 0 || busy > (uint64_t)time_ns || busy > (uint64_t)(INT64_MAX - client->boot))
+        return -1;
+      client->motor_busy_until = client->boot + (vclock_time_t)busy;
+    } else if (size != 0) {
+      return -1;
+    }
     client->grants_acked++;
   } else if (type == SFEMU_MSG_EVENT) {
     /* Convert the client's local time onto the global timeline. */

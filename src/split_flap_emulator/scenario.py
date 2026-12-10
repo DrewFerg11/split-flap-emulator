@@ -232,8 +232,9 @@ class Executor:
                         self._assert_flap(value, scenario)
                     case "inject_fault":
                         self.transport.schedule_fault(**value, timeout_s=scenario.timeout_s)
-            except (ScenarioFailure, BackendError, OSError, TimeoutError) as exc:
+            except (ScenarioFailure, BackendError, OSError) as exc:
                 tail = "\n".join(self.transcript[-12:]) or "(empty)"
-                raise type(exc)(
+                error = ScenarioFailure if isinstance(exc, ScenarioFailure) else BackendError
+                raise error(
                     f"{scenario.name}, step {index} ({step.action}): {exc}\nConsole tail:\n{tail}"
                 ) from exc

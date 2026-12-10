@@ -8,6 +8,9 @@ steps:
   - assert_console: "[1] position 0 in its row"
   - assert_console: "[2] position 1 in its row"
   - assert_console: "[3] position 2 in its row"
+  - advance: 10
+  - wait_settled:
+  - assert_flap: {module: 1, flap: 0, tolerance_flaps: 0.5}
   - send: 1 home
   - wait_for: "[1] homed"
   - send: 2 home

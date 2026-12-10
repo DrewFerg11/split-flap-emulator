@@ -43,6 +43,8 @@ char **g_argv = nullptr;
 /* The hub socket as a Link. */
 class SocketLink : public sfemu_seam::Link {
 public:
+  explicit SocketLink(bool report_state) : report_state_(report_state) {}
+
   void report(int64_t at_ns, const sfemu_record &record) override {
     if (sfemu_client_send_record(SFEMU_HUB_FD, at_ns, &record) != 0) {
       _exit(3);
@@ -50,7 +52,15 @@ public:
   }
 
   void reached(int64_t deadline_ns) override {
-    if (sfemu_client_send(SFEMU_HUB_FD, SFEMU_MSG_REACHED, deadline_ns, nullptr, 0) != 0) {
+    uint8_t state[SFEMU_REACHED_STATE_SIZE];
+    if (report_state_) {
+      const sfemu_drum &drum = sfemu_seam::model().drum;
+      sfemu_proto_encode_u32(state, (uint32_t)drum.params.flaps);
+      sfemu_proto_encode_u32(state + 4, (uint32_t)(sfemu_drum_flap_position(&drum) * 1000000));
+      sfemu_proto_encode_u64(state + 8, (uint64_t)sfemu_seam::motor_busy_until());
+    }
+    if (sfemu_client_send(SFEMU_HUB_FD, SFEMU_MSG_REACHED, deadline_ns, state,
+                          report_state_ ? sizeof state : 0) != 0) {
       _exit(3);
     }
   }
@@ -89,6 +99,8 @@ public:
   }
 
 private:
+  bool report_state_;
+
   [[noreturn]] static void reexec() {
     sfemu_seam::Resume resume;
     sfemu_seam::snapshot(&resume);
@@ -163,6 +175,7 @@ int main(int argc, char *argv[]) {
   const uint32_t seed = (uint32_t)strtoul(argv[3], nullptr, 10);
   int64_t loop_cost_ns = sfemu_seam::DEFAULT_LOOP_COST_NS;
   int64_t physics_step_ns = sfemu_seam::DEFAULT_PHYSICS_STEP_NS;
+  bool report_state = false;
   for (int i = 4; i < argc; i += 2) {
     if (i + 1 >= argc) {
       return usage();
@@ -171,6 +184,8 @@ int main(int argc, char *argv[]) {
       loop_cost_ns = atoll(argv[i + 1]);
     } else if (strcmp(argv[i], "--physics-step-ns") == 0) {
       physics_step_ns = atoll(argv[i + 1]);
+    } else if (strcmp(argv[i], "--report-state") == 0 && strcmp(argv[i + 1], "1") == 0) {
+      report_state = true;
     } else {
       return usage();
     }
@@ -207,7 +222,7 @@ int main(int argc, char *argv[]) {
     return 2;
   }
 
-  SocketLink link;
+  SocketLink link(report_state);
   sfemu_seam::Resume resume;
   const bool resumed = read_resume(&resume);
   sfemu_seam::configure(truth, &link, physics_step_ns, resumed ? &resume : nullptr);

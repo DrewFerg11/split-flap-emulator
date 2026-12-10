@@ -156,6 +156,7 @@ void gate();
 
 /* Settle the physics to the present and capture what a reset keeps. */
 void snapshot(Resume *out);
+int64_t motor_busy_until();
 
 const sfemu_module &model();
 const Stats &stats();

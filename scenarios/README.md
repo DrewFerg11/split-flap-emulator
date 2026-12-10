@@ -19,10 +19,12 @@ period, and a flap tolerance of 0.25. Set `timeout_s`, `quiet_ms`, and
 `tolerance_flaps` at the top level to override them. Acceptance bands can
 range from 0 to 0.5 flaps.
 
-The QEMU console transport currently supports the three console steps. The
-executor defines the clock, physical-state and fault operations independently
-so the corresponding model transport can supply those capabilities. An
-unsupported step fails with its scenario name and step number.
+The QEMU controller runs continuously. `advance` waits for at least the
+requested virtual time after the step begins. Settling uses the simulated bus
+and motor state. Flap assertions sample the actual model position. The QEMU
+backend supports the `reset` fault for a native module. A reset must be
+scheduled before its absolute virtual timestamp and preserves the model's
+physical state. Unsupported fault kinds fail with the scenario and step number.
 
 With the binaries and image listed in [the QEMU guide](../qemu/README.md),
 install the development dependencies and run

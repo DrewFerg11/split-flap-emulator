@@ -54,7 +54,10 @@ typedef enum {
   SFEMU_MSG_INPUT = 6,
   /* Client to hub: the client has run to the deadline of a grant and has
    * reported everything up to it. One REACHED answers each ADVANCE; the
-   * header time is the deadline reached. No payload. The hub does not queue
+   * header time is the deadline reached. Optional state payload for a scenario
+   * client: uint32 flap count, uint32 position in millionths of a flap, and
+   * uint64 local time through which the motor was last driving or moving.
+   * The hub does not queue
    * it: it counts it, which is how the lockstep exchange knows a round is
    * complete (sfemu_hub_await_grants). */
   SFEMU_MSG_REACHED = 7,
@@ -107,6 +110,7 @@ typedef struct sfemu_record {
 } sfemu_record;
 
 #define SFEMU_PROTOCOL_HEADER_SIZE 16
+#define SFEMU_REACHED_STATE_SIZE 16
 /* GREET payload: a fixed 16-byte zero-padded identity. */
 #define SFEMU_PROTOCOL_UID_SIZE 16
 

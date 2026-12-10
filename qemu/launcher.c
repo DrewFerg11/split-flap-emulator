@@ -161,7 +161,8 @@ static void usage(FILE *out) {
   fprintf(out, "usage: launcher --version [--lib PATH]\n"
                "       launcher [--lib PATH] [--modules N] [--] <qemu arguments...>\n"
                "       launcher [--lib PATH] --native-modules HARDWARE.json [--module-bin PATH]\n"
-               "                [--module-seed N] [--idle-window-us N] [--] <qemu arguments...>\n");
+               "                [--module-seed N] [--idle-window-us N] [--scenario-fd FD]\n"
+               "                [--] <qemu arguments...>\n");
 }
 
 /* The sfemu-module of this launcher's build tree: qemu/sfemu-qemu-launcher
@@ -199,6 +200,7 @@ int main(int argc, char **argv) {
   const char *module_program = NULL;
   uint32_t module_seed = 1;
   int64_t idle_window_ns = 0;
+  int scenario_fd = -1;
   char module_path[PATH_MAX];
 
   if (library == NULL || library[0] == '\0')
@@ -210,6 +212,14 @@ int main(int argc, char **argv) {
       want_version = 1;
     } else if (strcmp(arg, "--lib") == 0 && first_qemu_arg + 1 < argc) {
       library = argv[++first_qemu_arg];
+    } else if (strcmp(arg, "--scenario-fd") == 0 && first_qemu_arg + 1 < argc) {
+      char *end = NULL;
+      long fd = strtol(argv[++first_qemu_arg], &end, 10);
+      if (*end != '\0' || fd < 3 || fd > INT_MAX) {
+        usage(stderr);
+        return 2;
+      }
+      scenario_fd = (int)fd;
     } else if (strcmp(arg, "--modules") == 0 && first_qemu_arg + 1 < argc) {
       char *end = NULL;
       module_count = strtol(argv[++first_qemu_arg], &end, 10);
@@ -251,9 +261,11 @@ int main(int argc, char **argv) {
     fprintf(stderr, "launcher: --modules and --native-modules are alternatives\n");
     return 2;
   }
-  if (hardware == NULL && (module_program != NULL || module_seed != 1 || idle_window_ns != 0)) {
-    fprintf(stderr, "launcher: --module-bin, --module-seed and --idle-window-us need "
-                    "--native-modules\n");
+  if (hardware == NULL &&
+      (module_program != NULL || module_seed != 1 || idle_window_ns != 0 || scenario_fd >= 0)) {
+    fprintf(stderr,
+            "launcher: --module-bin, --module-seed, --idle-window-us and --scenario-fd need "
+            "--native-modules\n");
     return 2;
   }
 
@@ -282,7 +294,8 @@ int main(int argc, char **argv) {
   };
   const callbacks_t *callbacks = &placeholder;
   if (module_count > 0 || hardware != NULL) {
-    struct sfemu_glue_config config = {.stub_modules = (size_t)module_count};
+    struct sfemu_glue_config config = {.stub_modules = (size_t)module_count,
+                                       .scenario_fd = scenario_fd};
     if (hardware != NULL) {
       if (module_program == NULL)
         module_program = getenv("SFEMU_MODULE");

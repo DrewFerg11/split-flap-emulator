@@ -21,6 +21,13 @@ def test_three_module_scenario(tmp_path):
     with launch_scenario(hardware, tmp_path / "flash.bin") as transport:
         executor = Executor(transport)
         executor.run(scenario)
+        before = transport.observe(scenario.timeout_s, module=3)
+        reset_at = before.time_ns // 1_000_000 + 1_000
+        reset = Step("inject_fault", {"module": 3, "kind": "reset", "at_ms": reset_at})
+        executor.run(replace(scenario, steps=(reset, Step("advance", 1_050))))
+        after = transport.observe(scenario.timeout_s, module=3)
+        assert after.time_ns >= reset_at * 1_000_000
+        assert after.generation == before.generation + 1
         failure = replace(scenario, steps=(Step("assert_console", "never produced"),))
         with pytest.raises(ScenarioFailure, match="step 1.*never produced"):
             executor.run(failure)

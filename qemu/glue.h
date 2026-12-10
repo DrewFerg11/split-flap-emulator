@@ -51,6 +51,8 @@ struct sfemu_glue_config {
   const char *module_program;
   uint32_t seed;
   int64_t idle_window_ns;
+  /* Private datagram socket inherited from the scenario runner; -1 disables it. */
+  int scenario_fd;
 };
 
 /* Build the bus, the ENUM chain, the modules and the attachment. Returns 0, or
