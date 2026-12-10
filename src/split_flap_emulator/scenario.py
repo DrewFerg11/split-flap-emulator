@@ -178,6 +178,7 @@ class Executor:
     def __init__(self, transport: Transport):
         self.transport = transport
         self.transcript: list[str] = []
+        self.events: list[dict] = []
         self._command_start = 0
 
     def _wait_for(self, text: str, timeout: float) -> None:
@@ -210,7 +211,10 @@ class Executor:
             )
 
     def run(self, scenario: Scenario) -> None:
+        started = monotonic()
         for index, step in enumerate(scenario.steps, 1):
+            event = {"step": index, "action": step.action, "started_s": monotonic() - started}
+            self.events.append(event)
             try:
                 value = step.value
                 match step.action:
@@ -233,8 +237,13 @@ class Executor:
                     case "inject_fault":
                         self.transport.schedule_fault(**value, timeout_s=scenario.timeout_s)
             except (ScenarioFailure, BackendError, OSError) as exc:
+                event["status"] = "failed" if isinstance(exc, ScenarioFailure) else "error"
                 tail = "\n".join(self.transcript[-12:]) or "(empty)"
                 error = ScenarioFailure if isinstance(exc, ScenarioFailure) else BackendError
                 raise error(
                     f"{scenario.name}, step {index} ({step.action}): {exc}\nConsole tail:\n{tail}"
                 ) from exc
+            else:
+                event["status"] = "passed"
+            finally:
+                event["ended_s"] = monotonic() - started

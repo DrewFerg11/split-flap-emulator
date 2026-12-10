@@ -19,8 +19,11 @@ on:
       - "tests/test_qemu_boot.py"
       - "tests/test_qemu_native_modules.py"
       - "tests/qemu_console.py"
+      - "tests/test_cli_qemu.py"
       - "tests/test_scenario*.py"
       - "src/split_flap_emulator/scenario.py"
+      - "src/split_flap_emulator/cli.py"
+      - "src/split_flap_emulator/runs.py"
       - "src/split_flap_emulator/qemu_console.py"
       - "scenarios/**"
       - "pyproject.toml"
@@ -74,5 +77,5 @@ jobs:
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             export SFEMU_QEMU_SRC=/workspace/build/qemu/src
             export SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin
-            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py -v -rs -s
+            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py tests/test_cli_qemu.py -v -rs -s
           '
