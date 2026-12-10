@@ -3,6 +3,50 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
+
+namespace {
+struct Queue {
+  std::vector<int> order;
+  bool usable = true;
+};
+
+void third(void *ctx, bool ok, const sfbus::Frame &) {
+  auto &queue = *static_cast<Queue *>(ctx);
+  queue.order.push_back(3);
+  queue.usable &= ok;
+}
+
+void first(void *ctx, bool ok, const sfbus::Frame &) {
+  auto &queue = *static_cast<Queue *>(ctx);
+  queue.order.push_back(1);
+  sfbus::Frame reply{};
+  queue.usable &= ok && !sfctl::request(sfbus::ADDR_BCAST, sfbus::C_STATUS, reply);
+  queue.usable &= sfctl::postRequest(sfbus::ADDR_BCAST, sfbus::C_STATUS, nullptr, 0, 1, third, ctx);
+}
+
+void second(void *ctx, bool ok, const sfbus::Frame &) {
+  auto &queue = *static_cast<Queue *>(ctx);
+  queue.order.push_back(2);
+  queue.usable &= ok;
+}
+
+bool check_requests() {
+  Queue queue;
+  if (!sfctl::postRequest(sfbus::ADDR_BCAST, sfbus::C_STATUS, nullptr, 0, 1, first, &queue) ||
+      !sfctl::postRequest(sfbus::ADDR_BCAST, sfbus::C_STATUS, nullptr, 0, 1, second, &queue) ||
+      !queue.order.empty())
+    return false;
+  sfbus::Frame reply{};
+  if (!sfctl::request(sfbus::ADDR_BCAST, sfbus::C_STATUS, reply) || !queue.usable ||
+      queue.order != std::vector<int>{1, 2})
+    return false;
+  // The third request was posted by the first callback, behind the blocking
+  // request. It completes only on the next explicit service call.
+  return sfctl::serviceBus() && !sfctl::serviceBus() && queue.usable &&
+         queue.order == std::vector<int>{1, 2, 3};
+}
+} // namespace
 
 int main() {
   uint64_t now = 0;
@@ -27,6 +71,10 @@ int main() {
   sfctl::serviceBench();
   if (output.find("STOP ALL") == std::string::npos) {
     std::fputs(output.c_str(), stderr);
+    return 1;
+  }
+  if (!check_requests()) {
+    std::fputs("cooperative request dispatch violated FIFO or callback rules\n", stderr);
     return 1;
   }
   return 0;
