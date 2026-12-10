@@ -1,0 +1,12 @@
+schema: 1
+name: Calibrate one module across two drum revolutions
+timeout_s: 30
+steps:
+  - wait_for: selected module
+  - send: 1 cal 2
+  - wait_for: "counts/rev (was"
+  - assert_console: "  rev 2:"
+  - wait_for: "scaled zone"
+  - send: 1 here 0
+  - wait_for: "so this is now flap 0 (saved)"
+  - wait_settled:

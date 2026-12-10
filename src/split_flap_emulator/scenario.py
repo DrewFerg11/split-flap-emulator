@@ -54,7 +54,7 @@ class Transport(Protocol):
 @dataclass(frozen=True)
 class Step:
     action: str
-    value: str | int | dict
+    value: str | int | dict | tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,13 @@ def _step(raw, path: str) -> Step:
     match action:
         case "send" | "wait_for" | "assert_console":
             return Step(action, _text(value, path))
+        case "wait_for_all":
+            if not isinstance(value, list) or not value:
+                raise ScenarioError(f"{path}: expected a non-empty list of substrings")
+            matches = tuple(_text(item, f"{path}[{i}]") for i, item in enumerate(value, 1))
+            if len(set(matches)) != len(matches):
+                raise ScenarioError(f"{path}: substrings must be unique")
+            return Step(action, matches)
         case "advance":
             return Step(action, _integer(value, path, 1))
         case "wait_settled":
@@ -168,16 +175,21 @@ class Executor:
         self.events: list[dict] = []
         self._command_start = 0
 
-    def _wait_for(self, text: str, timeout: float) -> None:
+    def _wait_for(self, matches: tuple[str, ...], timeout: float) -> None:
+        pending = set(matches)
         deadline = monotonic() + timeout
         while (remaining := deadline - monotonic()) > 0:
             line = self.transport.receive(remaining)
             if line is None:
                 break
             self.transcript.append(line)
-            if text in line:
+            pending.difference_update(text for text in matches if text in line)
+            if not pending:
                 return
-        raise ScenarioFailure(f"did not see {text!r} within {timeout:g}s")
+        raise ScenarioFailure(
+            f"did not see {', '.join(repr(text) for text in matches if text in pending)} "
+            f"within {timeout:g}s"
+        )
 
     def _assert_flap(self, args: dict, scenario: Scenario) -> None:
         module = args["module"]
@@ -209,6 +221,8 @@ class Executor:
                         self._command_start = len(self.transcript)
                         self.transport.send(value)
                     case "wait_for":
+                        self._wait_for((value,), scenario.timeout_s)
+                    case "wait_for_all":
                         self._wait_for(value, scenario.timeout_s)
                     case "assert_console":
                         if not any(
