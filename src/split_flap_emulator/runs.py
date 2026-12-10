@@ -20,6 +20,8 @@ def _module_count(hardware: Path) -> int:
     data = json.loads(hardware.read_text(encoding="utf-8"))
     if (
         not isinstance(data, dict)
+        or type(data.get("schema")) is not int
+        or data["schema"] != 1
         or not isinstance(data.get("modules"), list)
         or not data["modules"]
     ):

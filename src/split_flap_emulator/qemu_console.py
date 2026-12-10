@@ -118,7 +118,7 @@ def start_launcher(
         "driver=esp32.gpio,property=strap_mode,value=0x12",
     ]
     if realtime:
-        command += ["-icount", "shift=3,align=on,sleep=off"]
+        command += ["-icount", "shift=3,align=on,sleep=on"]
     process = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
