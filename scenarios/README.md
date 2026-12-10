@@ -14,6 +14,7 @@ homing and movement against the QEMU controller with native module processes.
 | `wait_settled` | Empty. Wait for all modules to be idle with a quiet bus for `quiet_ms`. |
 | `assert_flap` | Mapping with one-based hardware `module`, zero-based `flap`, and optional `tolerance_flaps`. Distance wraps at the end of the drum. |
 | `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, and absolute virtual time `at_ms`. |
+| `set_bus_noise` | Replace RX noise using a 32-bit `seed` and optional `drop_ppm`, `duplicate_ppm`, and `bit_flip_ppm` rates (0 to 1,000,000 each). Omitted rates are zero. |
 
 Defaults are 30 wall-clock seconds per wait, a 20 virtual millisecond quiet
 period, and a flap tolerance of 0.25. Set `timeout_s`, `quiet_ms`, and
@@ -28,6 +29,9 @@ and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
 must be scheduled before their absolute virtual timestamp. A firmware reset
 preserves the physical state and active physical faults. Unsupported fault
 kinds fail with the scenario and step number.
+
+`set_bus_noise` applies to each receiver immediately and replaces the
+previous rates. Use a seed with no rates to restore clean reception.
 
 With the binaries and image listed in [the QEMU guide](../qemu/README.md),
 install the development dependencies and run
@@ -45,4 +49,5 @@ checking run artifacts.
 | [Mixed rows](mixed-wall-enumeration.yaml) | [Mixed sizes](../hardware/mixed-sizes.yaml) | All three modules are placed across two uneven rows. |
 | [Calibration](calibrate-module.yaml) | [Three modules](../hardware/three-modules.yaml) | The controller measures two revolutions and saves a flap offset. This currently exercises the procedure; the simulated stopping distance can bias the measured counts per revolution. |
 | [Stall and recovery](stall-and-recover.yaml) | [Three modules](../hardware/three-modules.yaml) | A low-duty home stalls and homing succeeds after restoring normal duties. |
+| [Bus timeouts and recovery](bus-timeouts-and-recovery.yaml) | [Three modules](../hardware/three-modules.yaml) | A seeded drop triggers a retry, sustained noise causes timeouts, and the wall enumerates after noise is cleared. |
 | [21-row move](table-21x3-move.yaml) | [21-row table](../hardware/table-21x3.yaml) | Every module is placed and reports completion of a broadcast flap move. Use the completion messages to check command handling; physical alignment still depends on braking accuracy. |

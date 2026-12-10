@@ -50,6 +50,11 @@ class Transport(Protocol):
     def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
         """Schedule a fault at an absolute time on the simulated clock."""
 
+    def set_bus_noise(
+        self, seed: int, drop_ppm: int, duplicate_ppm: int, bit_flip_ppm: int, timeout_s: float
+    ) -> None:
+        """Replace the bus noise rates and restart the seeded noise streams."""
+
 
 @dataclass(frozen=True)
 class Step:
@@ -138,6 +143,21 @@ def _step(raw, path: str) -> Step:
                     "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
                 },
             )
+        case "set_bus_noise":
+            rates = {"drop_ppm", "duplicate_ppm", "bit_flip_ppm"}
+            data = _mapping(value, path, {"seed"}, rates)
+            args = {}
+            for field, maximum in (
+                ("seed", 2**32 - 1),
+                ("drop_ppm", 1_000_000),
+                ("duplicate_ppm", 1_000_000),
+                ("bit_flip_ppm", 1_000_000),
+            ):
+                number = _integer(data.get(field, 0), f"{path}.{field}", 0)
+                if number > maximum:
+                    raise ScenarioError(f"{path}.{field}: expected an integer <= {maximum}")
+                args[field] = number
+            return Step(action, args)
         case _:
             raise ScenarioError(f"{path}: unknown action")
 
@@ -237,6 +257,8 @@ class Executor:
                         self._assert_flap(value, scenario)
                     case "inject_fault":
                         self.transport.schedule_fault(**value, timeout_s=scenario.timeout_s)
+                    case "set_bus_noise":
+                        self.transport.set_bus_noise(**value, timeout_s=scenario.timeout_s)
             except (ScenarioFailure, BackendError, OSError) as exc:
                 event["status"] = "failed" if isinstance(exc, ScenarioFailure) else "error"
                 tail = "\n".join(self.transcript[-12:]) or "(empty)"
