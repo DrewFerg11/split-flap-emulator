@@ -1,9 +1,4 @@
-"""Split-flap emulator command-line interface.
-
-Currently exposes the build-identity commands (P1.4). Later phases add the
-``run`` subcommand, speed control and provenance output, as set out in
-``docs/implementation-plan.md`` (P6.4).
-"""
+"""Split-flap emulator command-line interface."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from split_flap_emulator import buildinfo
+from split_flap_emulator import buildinfo, runs, scenario
 
 PACKAGE = "split_flap_emulator"
 FALLBACK_VERSION = buildinfo.FALLBACK_VERSION
@@ -106,6 +101,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="STRING",
         help="also check the recorded compiler string equals this; not checked unless given",
+    )
+
+    check = subcommands.add_parser("validate", help="validate a scenario YAML file")
+    check.add_argument("scenario", type=Path)
+    listing = subcommands.add_parser("list", help="list scenarios in a directory")
+    listing.add_argument("directory", type=Path, nargs="?", default=Path("scenarios"))
+
+    run = subcommands.add_parser("run", help="run a scenario and save its artifacts")
+    run.add_argument("scenario", type=Path)
+    run.add_argument("--hardware", type=Path, required=True, help="versioned hardware JSON")
+    run.add_argument("--mode", choices=("native", "qemu"), default="qemu")
+    run.add_argument("--speed", choices=("max", "realtime"), default="max")
+    run.add_argument("--seed", type=int, default=1)
+    run.add_argument("--out", type=Path, required=True, help="new output directory")
+    run.add_argument(
+        "--build-info",
+        type=Path,
+        default=buildinfo.DEFAULT_BUILD_INFO_PATH,
+        help="identity file for the emulator and firmware build",
     )
     return parser
 
@@ -233,6 +247,32 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"sfemu build-info: {exc}", file=sys.stderr)
             return 2
+
+    try:
+        if args.command == "validate":
+            print(scenario.load(args.scenario).name)
+        elif args.command == "list":
+            for path in sorted(args.directory.iterdir()):
+                if path.is_file() and path.suffix in (".yaml", ".yml"):
+                    print(f"{path}\t{scenario.load(path).name}")
+        elif args.command == "run":
+            if not 0 <= args.seed <= 0xFFFFFFFF:
+                raise ValueError("--seed must be an unsigned 32-bit integer")
+            status, error = runs.run_case(
+                args.scenario,
+                args.hardware,
+                args.out,
+                args.build_info,
+                mode=args.mode,
+                speed=args.speed,
+                seed=args.seed,
+            )
+            if error:
+                print(f"sfemu run: {error}", file=sys.stderr)
+            return status
+    except (ValueError, OSError, buildinfo.BuildInfoError, scenario.BackendError) as exc:
+        print(f"sfemu {args.command}: {exc}", file=sys.stderr)
+        return 2
 
     return 0
 

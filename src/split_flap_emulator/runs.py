@@ -1,0 +1,109 @@
+"""Run one scenario and write its state, timeline and report artifacts."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from split_flap_emulator import buildinfo, scenario
+from split_flap_emulator.qemu_console import launch_scenario
+
+
+def _write_json(directory: Path, name: str, value: dict) -> None:
+    (directory / name).write_text(
+        json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
+
+
+def _module_count(hardware: Path) -> int:
+    data = json.loads(hardware.read_text(encoding="utf-8"))
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("modules"), list)
+        or not data["modules"]
+    ):
+        raise ValueError(f"{hardware}: expected a versioned hardware JSON file with modules")
+    return len(data["modules"])
+
+
+def run_case(
+    source: Path,
+    hardware: Path,
+    output: Path,
+    identity: Path,
+    *,
+    mode: str,
+    speed: str,
+    seed: int,
+) -> tuple[int, str | None]:
+    """Run QEMU with a private flash image and save artifacts on assertion failure."""
+    if mode != "qemu":
+        raise scenario.BackendError("native controller execution is unavailable until P5.4")
+    case = scenario.load(source)
+    module_count = _module_count(hardware)
+    provenance = buildinfo.load(identity)
+    output.mkdir(parents=True, exist_ok=False)
+    _write_json(output, "build-info.json", provenance)
+
+    report = {
+        "schema": 1,
+        "scenario": case.name,
+        "mode": mode,
+        "speed": speed,
+        "seed": seed,
+        "status": "passed",
+        "error": None,
+    }
+    state = {"schema": 1, "time_ns": None, "modules": []}
+    events = []
+    status = 0
+    transport = None
+    try:
+        with TemporaryDirectory(prefix="sfemu-run-") as directory:
+            with launch_scenario(
+                hardware.resolve(),
+                Path(directory) / "flash.bin",
+                seed,
+                realtime=speed == "realtime",
+            ) as transport:
+                executor = scenario.Executor(transport)
+                events = executor.events
+                executor.run(case)
+                for module in range(1, module_count + 1):
+                    observed = transport.observe(case.timeout_s, module)
+                    if not observed.flaps:
+                        raise scenario.BackendError(f"no physical state for module {module}")
+                    state["modules"].append(
+                        {
+                            "module": module,
+                            "time_ns": observed.time_ns,
+                            "flaps": observed.flaps,
+                            "position_flaps": observed.microflaps / 1_000_000,
+                            "generation": observed.generation,
+                        }
+                    )
+                    state["time_ns"] = observed.time_ns
+    except scenario.ScenarioFailure as exc:
+        status, report["status"], report["error"] = 1, "failed", str(exc)
+    except (scenario.BackendError, OSError) as exc:
+        status, report["status"], report["error"] = 2, "error", str(exc)
+
+    _write_json(output, "state.json", state)
+    _write_json(output, "timeline.json", {"schema": 1, "events": events})
+    _write_json(output, "report.json", report)
+    lines = transport.console.output if transport is not None else []
+    (output / "console.log").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    summary = [
+        "# Scenario run",
+        "",
+        f"Scenario **{case.name}**",
+        "",
+        f"Result **{report['status']}** with {mode} mode, {speed} speed and seed {seed}.",
+    ]
+    if report["error"]:
+        summary.extend(
+            ["", "## Failure details", "", *[f"    {s}" for s in report["error"].splitlines()]]
+        )
+    (output / "report.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    return status, report["error"]

@@ -1,0 +1,113 @@
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from split_flap_emulator import cli, runs
+from split_flap_emulator.qemu_console import Observation
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    case = tmp_path / "example.yaml"
+    case.write_text("schema: 1\nname: Example\nsteps:\n- wait_for: done\n", encoding="utf-8")
+    hardware = tmp_path / "wall.json"
+    hardware.write_text('{"schema": 1, "modules": [{}]}', encoding="utf-8")
+    identity = tmp_path / "identity.json"
+    provenance = {
+        "schema": 1,
+        "emulator": {"name": "split_flap_emulator", "version": "0.1"},
+        "firmware": {
+            "source": "cache",
+            "repository": "example",
+            "ref": "main",
+            "commit": "a" * 40,
+            "dirty": False,
+        },
+        "build": {"defines": {}, "compiler": "test compiler"},
+        "digests": {"core": "b" * 64, "shims": "c" * 64},
+    }
+    identity.write_text(json.dumps(provenance), encoding="utf-8")
+    output = tmp_path / "output"
+    args = [
+        "run",
+        str(case),
+        "--hardware",
+        str(hardware),
+        "--build-info",
+        str(identity),
+        "--out",
+        str(output),
+        "--seed",
+        "123",
+        "--speed",
+        "realtime",
+    ]
+    return case, output, provenance, args
+
+
+@pytest.mark.parametrize("line, exit_code, result", [("done", 0, "passed"), ("wrong", 1, "failed")])
+def test_run_writes_artifacts(monkeypatch, inputs, line, exit_code, result):
+    _, output, provenance, args = inputs
+    console = SimpleNamespace(output=[line, "unread console line"])
+    lines = iter([line])
+    transport = SimpleNamespace(
+        console=console,
+        receive=lambda timeout: next(lines, None),
+        observe=lambda timeout, module: Observation(500, 100, 52, 1_125_000, 1),
+    )
+
+    @contextmanager
+    def launch(hardware, flash, seed, *, realtime):
+        assert hardware.name == "wall.json"
+        assert flash.parent.exists() and not flash.exists()
+        assert seed == 123 and realtime
+        yield transport
+
+    monkeypatch.setattr(runs, "launch_scenario", launch)
+    assert cli.main(args) == exit_code
+    assert json.loads((output / "build-info.json").read_text()) == provenance
+    report = json.loads((output / "report.json").read_text())
+    assert (report["schema"], report["scenario"], report["status"]) == (1, "Example", result)
+    assert (report["seed"], report["speed"], report["mode"]) == (123, "realtime", "qemu")
+    timeline = json.loads((output / "timeline.json").read_text())
+    [step] = timeline["events"]
+    assert timeline["schema"] == 1 and step["status"] == result
+    assert step["step"] == 1 and step["ended_s"] >= step["started_s"]
+    state = json.loads((output / "state.json").read_text())
+    assert state["schema"] == 1
+    if exit_code == 0:
+        assert state["modules"][0]["position_flaps"] == 1.125
+    else:
+        assert state["modules"] == [] and "did not see" in report["error"]
+    assert "unread console line" in (output / "console.log").read_text()
+    assert f"**{result}**" in (output / "report.md").read_text()
+
+
+def test_validate_and_list(inputs, capsys):
+    case, *_ = inputs
+    assert cli.main(["validate", str(case)]) == 0
+    assert capsys.readouterr().out == "Example\n"
+    assert cli.main(["list", str(case.parent)]) == 0
+    assert capsys.readouterr().out == f"{case}\tExample\n"
+    case.write_text("steps: [invalid]", encoding="utf-8")
+    assert cli.main(["validate", str(case)]) == 2
+    assert "missing" in capsys.readouterr().err
+
+
+def test_native_mode_reports_unavailable(inputs, capsys):
+    _, output, _, args = inputs
+    assert cli.main([*args, "--mode", "native"]) == 2
+    assert "native controller execution is unavailable" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_existing_output_is_preserved(inputs, capsys):
+    _, output, _, args = inputs
+    output.mkdir()
+    marker = output / "report.json"
+    marker.write_text("previous run", encoding="utf-8")
+    assert cli.main(args) == 2
+    assert "exists" in capsys.readouterr().err.lower()
+    assert marker.read_text() == "previous run"

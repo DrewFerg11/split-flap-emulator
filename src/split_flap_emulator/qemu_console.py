@@ -44,12 +44,16 @@ class Console:
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.closed = False
         self.transcript: list[str] = []
-        threading.Thread(target=self._pump, daemon=True).start()
+        self.output: list[str] = []
+        self.reader = threading.Thread(target=self._pump, daemon=True)
+        self.reader.start()
 
     def _pump(self) -> None:
         assert self.process.stdout is not None
         for raw in self.process.stdout:
-            self.lines.put(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            self.output.append(line)
+            self.lines.put(line)
         self.lines.put(None)
 
     def receive(self, timeout_s: float) -> str | None:
@@ -84,7 +88,7 @@ class Console:
 
 
 def start_launcher(
-    flash: Path, launcher_args: list[str], *, pass_fds: tuple[int, ...] = ()
+    flash: Path, launcher_args: list[str], *, pass_fds: tuple[int, ...] = (), realtime: bool = False
 ) -> Console:
     """Start the launcher on a private copy of the controller image.
 
@@ -113,6 +117,8 @@ def start_launcher(
         "-global",
         "driver=esp32.gpio,property=strap_mode,value=0x12",
     ]
+    if realtime:
+        command += ["-icount", "shift=3,align=on,sleep=off"]
     process = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
@@ -204,7 +210,7 @@ class QemuTransport:
 
 
 @contextmanager
-def launch_scenario(hardware: Path, flash: Path, seed: int = 1):
+def launch_scenario(hardware: Path, flash: Path, seed: int = 1, *, realtime: bool = False):
     """Run QEMU with native modules and clean up the launcher on every exit path."""
     missing = missing_pieces()
     if missing:
@@ -223,6 +229,7 @@ def launch_scenario(hardware: Path, flash: Path, seed: int = 1):
                 str(fd),
             ],
             pass_fds=(fd,),
+            realtime=realtime,
         )
         child.close()
         try:
@@ -236,6 +243,7 @@ def launch_scenario(hardware: Path, flash: Path, seed: int = 1):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            console.reader.join(timeout=2)
             for pipe in (process.stdin, process.stdout):
                 if pipe is not None:
                     pipe.close()

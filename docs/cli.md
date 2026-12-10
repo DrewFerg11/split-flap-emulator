@@ -1,0 +1,44 @@
+# Scenario command line
+
+Install the emulator from the repository with `pip install -e .`. For QEMU
+runs, build the pinned controller image, QEMU library, launcher and native
+module executable as described in the [QEMU guide](../qemu/README.md). Set
+`SFEMU_QEMU_LAUNCHER`, `SFEMU_QEMU_LIB`, `SFEMU_QEMU_SRC`,
+`SFEMU_FLASH_IMAGE` and, if needed, `SFEMU_MODULE`.
+
+```sh
+sfemu --version
+sfemu list scenarios
+sfemu validate scenarios/three-modules.yaml
+sfemu run scenarios/three-modules.yaml --hardware qemu/tests/hardware-3.json \
+  --mode qemu --speed max --seed 1 --out runs/three-modules \
+  --build-info build/build-info.json
+```
+
+`run` defaults to QEMU, seed 1, and `max` speed. `realtime` requests QEMU
+clock alignment with the host. The emulator can fall behind the host when
+the model or guest is busy. `--mode native` reports an unavailable backend
+until the native controller and wall launcher are available. Hardware input
+is the [versioned JSON](../hardware/README.md) accepted by the C launcher.
+Generate the build identity with [build_info.py](../tools/README.md) for the
+build being run. The runner validates its structure and includes it verbatim
+as data in the run directory.
+
+A run requires a new directory. Exit codes are `0` for a passing run, `1`
+for a scenario failure, and `2` for an invalid input or operational error.
+Command syntax errors use `64`.
+
+## Run artifacts
+
+| File | Contents |
+| --- | --- |
+| `state.json` | Schema 1. `time_ns` is the last sample's virtual time or null. `modules` contains one-based `module`, virtual `time_ns`, `flaps`, `position_flaps` and `generation` for each observed module. The continuous QEMU clock allows the sample times to differ. |
+| `timeline.json` | Schema 1. Each entry in `events` has a one-based `step`, `action`, `started_s`, `ended_s` and `status`. Times are monotonic wall seconds since the first step began. |
+| `report.json` | Schema 1. Contains `scenario`, `mode`, `speed`, `seed`, `status`, and `error` (null or diagnostic text). |
+| `report.md` | Human-readable run result and any failure diagnostic. |
+| `console.log` | Captured controller and launcher output. |
+| `build-info.json` | The supplied build identity. |
+
+Status values are `passed`, `failed`, and `error`. A scenario failure retains
+the timeline and console output. The state file contains only observations
+collected before the run ended.
