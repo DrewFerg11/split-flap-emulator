@@ -15,5 +15,4 @@ The current core applies its built-in seeded mechanics variation.
 
 See [three modules](three-modules.yaml), the [21-row table](table-21x3.yaml),
 and the [mixed-size wall](mixed-sizes.yaml). The three-module sample runs
-under QEMU with native modules. The native controller launch path is tracked
-in [P5.4](https://github.com/DrewFerg11/split-flap-emulator/issues/28).
+under QEMU or with a [cooperative native controller](../docs/cli.md).

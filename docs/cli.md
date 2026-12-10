@@ -17,8 +17,10 @@ sfemu run scenarios/three-modules.yaml --hardware hardware/three-modules.yaml \
 
 `run` defaults to QEMU, seed 1, and `max` speed. `realtime` requests QEMU
 clock alignment with the host. The emulator can fall behind the host when
-the model or guest is busy. `--mode native` reports an unavailable backend
-until the native controller and wall launcher are available. Hardware input
+the model or guest is busy. `--mode native` uses the cooperative controller
+with native modules. Set `SFEMU_NATIVE_WALL` to the `sfemu-native-wall`
+executable and `SFEMU_MODULE` to `sfemu-module`. The native real-time mode
+paces virtual advances against the host clock. Hardware input
 accepts [wall YAML](../hardware/README.md) or the versioned JSON used by the C
 launcher. The YAML seed applies unless the command line overrides it.
 Generate the build identity with [build_info.py](../tools/README.md) for the

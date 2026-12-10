@@ -137,7 +137,7 @@ class Observation(NamedTuple):
     generation: int
 
 
-class QemuTransport:
+class ModelTransport:
     """Serial commands and model observations travel on separate channels."""
 
     def __init__(self, console: Console, control: socket.socket):
@@ -147,7 +147,7 @@ class QemuTransport:
     def _request(self, command: str, deadline: float) -> list[str]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ScenarioFailure(f"timed out waiting for QEMU model ({command})")
+            raise ScenarioFailure(f"timed out waiting for the model ({command})")
         self.control.settimeout(remaining)
         self.control.send(command.encode("ascii"))
         while (remaining := deadline - time.monotonic()) > 0:
@@ -156,12 +156,12 @@ class QemuTransport:
                 fields = self.control.recv(128).decode("ascii").split()
             except TimeoutError:
                 if self.console.process.poll() is not None:
-                    raise BackendError("QEMU exited while waiting for model state") from None
+                    raise BackendError("controller exited while waiting for model state") from None
                 continue
             if not fields or fields[0] != "ok":
-                raise BackendError(f"QEMU rejected {command!r}: {' '.join(fields[1:])}")
+                raise BackendError(f"model rejected {command!r}: {' '.join(fields[1:])}")
             return fields[1:]
-        raise ScenarioFailure(f"timed out waiting for QEMU model ({command})")
+        raise ScenarioFailure(f"timed out waiting for the model ({command})")
 
     def _state(self, deadline: float, module: int = 0) -> Observation:
         if not 0 <= module <= 1024:
@@ -170,7 +170,7 @@ class QemuTransport:
         try:
             return Observation(*map(int, fields))
         except (TypeError, ValueError) as exc:
-            raise BackendError("QEMU returned malformed model state") from exc
+            raise BackendError("controller returned malformed model state") from exc
 
     def observe(self, timeout_s: float, module: int = 0) -> Observation:
         """Read the current clock and idle duration, with an optional module snapshot."""
@@ -203,37 +203,21 @@ class QemuTransport:
 
     def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
         if kind != "reset":
-            raise BackendError(f"QEMU scenario fault {kind!r} is unavailable")
+            raise BackendError(f"scenario fault {kind!r} is unavailable")
         if not 1 <= module <= 1024:
             raise BackendError(f"module {module} is outside the supported hardware range")
         self._request(f"reset {module} {at_ms * 1_000_000}", time.monotonic() + timeout_s)
 
 
 @contextmanager
-def launch_scenario(hardware: Path, flash: Path, seed: int = 1, *, realtime: bool = False):
-    """Run QEMU with native modules and clean up the launcher on every exit path."""
-    missing = missing_pieces()
-    if missing:
-        raise BackendError(f"QEMU requires {', '.join(missing)}")
+def _controlled(start):
+    """Give the child a private model socket and reap it on exit."""
     host, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     with host, child:
-        fd = child.fileno()
-        console = start_launcher(
-            flash,
-            [
-                "--native-modules",
-                str(hardware),
-                "--module-seed",
-                str(seed),
-                "--scenario-fd",
-                str(fd),
-            ],
-            pass_fds=(fd,),
-            realtime=realtime,
-        )
+        console = start(child.fileno())
         child.close()
         try:
-            yield QemuTransport(console, host)
+            yield ModelTransport(console, host)
         finally:
             process = console.process
             if process.poll() is None:
@@ -247,3 +231,62 @@ def launch_scenario(hardware: Path, flash: Path, seed: int = 1, *, realtime: boo
             for pipe in (process.stdin, process.stdout):
                 if pipe is not None:
                     pipe.close()
+
+
+def launch_scenario(hardware: Path, flash: Path, seed: int = 1, *, realtime: bool = False):
+    """Boot the QEMU controller with native modules."""
+    if missing := missing_pieces():
+        raise BackendError(f"QEMU requires {', '.join(missing)}")
+    return _controlled(
+        lambda fd: start_launcher(
+            flash,
+            [
+                "--native-modules",
+                str(hardware),
+                "--module-seed",
+                str(seed),
+                "--scenario-fd",
+                str(fd),
+            ],
+            pass_fds=(fd,),
+            realtime=realtime,
+        )
+    )
+
+
+def native_programs() -> tuple[str, str]:
+    """Read executable paths for the cooperative wall."""
+    wall = os.environ.get("SFEMU_NATIVE_WALL")
+    module = os.environ.get("SFEMU_MODULE")
+    if not wall or not module:
+        raise BackendError(
+            "native controller execution is unavailable; set SFEMU_NATIVE_WALL and SFEMU_MODULE"
+        )
+    return wall, module
+
+
+def launch_native(hardware: Path, settings: Path, seed: int, *, realtime: bool = False):
+    """Start the cooperative controller and its module children."""
+    wall, module = native_programs()
+
+    def start(fd: int) -> Console:
+        command = [
+            wall,
+            str(hardware),
+            module,
+            str(seed),
+            str(settings),
+            str(fd),
+            "realtime" if realtime else "max",
+        ]
+        return Console(
+            subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                pass_fds=(fd,),
+            )
+        )
+
+    return _controlled(start)

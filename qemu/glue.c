@@ -2,27 +2,18 @@
 
 #include "glue.h"
 
-#include <fcntl.h>
-#include <inttypes.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "attach.h"
 #include "bus.h"
 #include "enum-chain.h"
 #include "hwconfig.h"
+#include "scenario-control.h"
 #include "stub-modules.h"
 #include "world.h"
-
-struct scheduled_reset {
-  vclock_time_t at;
-  size_t index;
-  struct scheduled_reset *next;
-};
 
 /* One attachment per process: QEMU's callback table has no context pointer. */
 static struct {
@@ -42,9 +33,7 @@ static struct {
   bool timer_ready;
   bool timer_armed;
   vclock_time_t timer_at;
-  int scenario_fd;
-  vclock_time_t bus_busy_until;
-  struct scheduled_reset *resets;
+  sfemu_scenario_control scenario;
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 /* Pin map for the machine: element 0 is the count, then GPIO4 and GPIO18. */
@@ -88,65 +77,10 @@ static void inject(void *context, uint8_t byte) {
  * the run: the controller would otherwise wait on a bus that can never reply. */
 static void world_advance(void *context, vclock_time_t now) {
   (void)context;
-  while (g.resets != NULL && g.resets->at <= now) {
-    struct scheduled_reset *reset = g.resets;
-    g.resets = reset->next;
-    int status = sfemu_world_advance(&g.world, reset->at);
-    if (status == 0)
-      status = sfemu_world_reset_module(&g.world, reset->index, 5000);
-    free(reset);
-    if (status != 0) {
-      fprintf(stderr, "launcher: scheduled module reset failed\n");
-      exit(4);
-    }
-  }
-  if (sfemu_world_advance(&g.world, now) != 0) {
+  if (sfemu_scenario_advance(&g.scenario, &g.world, now) != 0) {
     fprintf(stderr, "launcher: a native module stopped answering at t=%lld ns\n", (long long)now);
     exit(4);
   }
-}
-
-/* One request per pump. The private datagram socket preserves request boundaries
- * without blocking QEMU's virtual-clock callback on the host runner. */
-static void scenario_request(void) {
-  char request[96], reply[128];
-  ssize_t size = recv(g.scenario_fd, request, sizeof request - 1, MSG_DONTWAIT);
-  if (size <= 0)
-    return;
-  request[size] = '\0';
-  unsigned module;
-  int64_t at;
-  char extra;
-  int length;
-  if (sscanf(request, "state %u %c", &module, &extra) == 1 && module <= g.world.module_count) {
-    vclock_time_t busy_until = g.bus_busy_until;
-    for (size_t i = 0; i < g.world.module_count; i++) {
-      const sfemu_hub_client *client = &g.world.hub.clients[i];
-      vclock_time_t busy = client->flaps ? client->motor_busy_until : g.world.now;
-      if (busy > busy_until)
-        busy_until = busy;
-    }
-    const sfemu_hub_client *client = module ? &g.world.hub.clients[module - 1] : NULL;
-    length = snprintf(reply, sizeof reply, "ok %" PRId64 " %" PRId64 " %u %u %" PRIu64, g.world.now,
-                      g.world.now - busy_until, client ? client->flaps : 0,
-                      client ? client->microflaps : 0, client ? client->generations : 0);
-  } else if (sscanf(request, "reset %u %" SCNd64 " %c", &module, &at, &extra) == 2 && module > 0 &&
-             module <= g.world.module_count && at > g.world.now) {
-    struct scheduled_reset *reset = malloc(sizeof *reset);
-    if (reset == NULL) {
-      length = snprintf(reply, sizeof reply, "error cannot allocate scheduled reset");
-    } else {
-      struct scheduled_reset **next = &g.resets;
-      while (*next != NULL && (*next)->at <= at)
-        next = &(*next)->next;
-      *reset = (struct scheduled_reset){.at = at, .index = module - 1, .next = *next};
-      *next = reset;
-      length = snprintf(reply, sizeof reply, "ok");
-    }
-  } else {
-    length = snprintf(reply, sizeof reply, "error unknown module, invalid command or time in past");
-  }
-  (void)send(g.scenario_fd, reply, (size_t)length, MSG_DONTWAIT | MSG_NOSIGNAL);
 }
 
 static void world_head(void *context, bool level, vclock_time_t now) {
@@ -167,11 +101,11 @@ static void on_timer(void *opaque) {
   uint64_t delivered = g.bus.stats.delivered;
   uint64_t drivers = g.world.stats.driver_events;
   bool busy = sfemu_attach_pump(&g.attach, now);
-  if (g.scenario_fd >= 0) {
+  if (g.scenario.fd >= 0) {
     if (busy || g.attach.driver_on || sfemu_world_active(&g.world) ||
         g.bus.stats.delivered != delivered || g.world.stats.driver_events != drivers)
-      g.bus_busy_until = now;
-    scenario_request();
+      g.scenario.bus_busy_until = now;
+    sfemu_scenario_request(&g.scenario, &g.world);
   }
   if (g.native)
     arm_at(now + (busy || sfemu_world_active(&g.world) ? sfemu_bus_byte_ns(&g.bus) : g.idle_ns));
@@ -184,8 +118,8 @@ static void on_write_pin(int pin, int value) {
   pthread_mutex_lock(&g.lock);
   vclock_time_t now = now_ns();
   sfemu_attach_pin(&g.attach, pin, value != 0, now);
-  if (g.scenario_fd >= 0 && pin == SFEMU_GLUE_PIN_DRIVER_ENABLE)
-    g.bus_busy_until = now;
+  if (g.scenario.fd >= 0 && pin == SFEMU_GLUE_PIN_DRIVER_ENABLE)
+    g.scenario.bus_busy_until = now;
   arm(now);
   pthread_mutex_unlock(&g.lock);
 }
@@ -201,8 +135,8 @@ static void on_uart_tx_event(const uint8_t id, const uint8_t value) {
   pthread_mutex_lock(&g.lock);
   vclock_time_t now = now_ns();
   sfemu_attach_tx(&g.attach, value, now);
-  if (g.scenario_fd >= 0)
-    g.bus_busy_until = now;
+  if (g.scenario.fd >= 0)
+    g.scenario.bus_busy_until = now;
   arm(now);
   pthread_mutex_unlock(&g.lock);
 }
@@ -337,16 +271,10 @@ int sfemu_glue_start(const struct sfemu_glue_qemu *qemu, const struct sfemu_glue
     return -1;
   g.qemu = *qemu;
   g.native = false;
-  g.scenario_fd = config->scenario_fd;
-  g.bus_busy_until = 0;
-  if (g.scenario_fd >= 0) {
-    int type;
-    socklen_t length = sizeof type;
-    if (!native || getsockopt(g.scenario_fd, SOL_SOCKET, SO_TYPE, &type, &length) != 0 ||
-        type != SOCK_DGRAM || fcntl(g.scenario_fd, F_SETFD, FD_CLOEXEC) != 0) {
-      fprintf(stderr, "launcher: scenario control requires native modules and a datagram socket\n");
-      return -1;
-    }
+  if ((!native && config->scenario_fd >= 0) ||
+      sfemu_scenario_control_open(&g.scenario, config->scenario_fd) != 0) {
+    fprintf(stderr, "launcher: scenario control requires native modules and a datagram socket\n");
+    return -1;
   }
   g.idle_ns =
       config->idle_window_ns > 0 ? config->idle_window_ns : SFEMU_WORLD_DEFAULT_IDLE_WINDOW_NS;
@@ -394,13 +322,7 @@ void sfemu_glue_stop(void) {
   if (!g.started)
     return;
   g.started = false;
-  if (g.scenario_fd >= 0)
-    close(g.scenario_fd);
-  while (g.resets != NULL) {
-    struct scheduled_reset *reset = g.resets;
-    g.resets = reset->next;
-    free(reset);
-  }
+  sfemu_scenario_control_close(&g.scenario);
   if (g.native) {
     if (getenv("SFEMU_WORLD_STATS") != NULL) {
       const sfemu_world_stats *s = &g.world.stats;
