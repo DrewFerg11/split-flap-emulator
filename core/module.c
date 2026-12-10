@@ -180,10 +180,18 @@ void sfemu_module_set_drive(sfemu_module *module, double duty) {
 }
 
 void sfemu_module_step(sfemu_module *module, vclock_time_t dt_ns) {
+  const sfemu_motor_mode mode = module->motor.mode;
+  const double duty = module->motor.drive_duty;
+  if (module->motor_disconnected)
+    sfemu_motor_coast(&module->motor);
   if (module->jammed)
     module->motor.speed_rad_s = 0.0;
   else
     sfemu_motor_step(&module->motor, dt_ns);
   sfemu_drum_follow(&module->drum, sfemu_motor_angle_rad(&module->motor));
   sfemu_current_sense_update(&module->current, &module->motor, module->settings.ramp_starts, dt_ns);
+  if (module->motor_disconnected) {
+    module->motor.mode = mode;
+    module->motor.drive_duty = duty;
+  }
 }

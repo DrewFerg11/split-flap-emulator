@@ -57,7 +57,8 @@ int sfemu_scenario_advance(sfemu_scenario_control *control, sfemu_world *world, 
 
 static int fault_from_name(const char *name) {
   static const char *const names[] = {
-      "hall_stuck_high", "hall_stuck_low", "hall_restore", "motor_jam", "motor_restore",
+      "hall_stuck_high", "hall_stuck_low", "hall_restore",
+      "motor_jam",       "motor_restore",  "motor_dead",
   };
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
     if (strcmp(name, names[i]) == 0)

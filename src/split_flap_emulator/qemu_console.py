@@ -209,6 +209,7 @@ class ModelTransport:
             "hall_restore",
             "motor_jam",
             "motor_restore",
+            "motor_dead",
         }:
             raise BackendError(f"scenario fault {kind!r} is unavailable")
         if not 1 <= module <= 1024:

@@ -84,6 +84,7 @@ typedef struct sfemu_module {
   sfemu_current_sense current;
   sfemu_module_settings settings;
   bool jammed;
+  bool motor_disconnected;
 } sfemu_module;
 
 /* The nominal description for a size class: bench defaults, the size's

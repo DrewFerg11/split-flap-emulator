@@ -196,6 +196,10 @@ void apply_fault(uint8_t kind) {
     break;
   case SFEMU_FAULT_MOTOR_RESTORE:
     g_module.jammed = false;
+    g_module.motor_disconnected = false;
+    break;
+  case SFEMU_FAULT_MOTOR_DEAD:
+    g_module.motor_disconnected = true;
     break;
   }
 }

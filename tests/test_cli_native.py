@@ -103,6 +103,7 @@ def test_reset_restores_saved_setting(tmp_path):
         ("hall_stuck_high", "hall_restore", "NO HALL EDGE"),
         ("hall_stuck_low", "hall_restore", "NO HALL EDGE"),
         ("motor_jam", "motor_restore", "OVERCURRENT"),
+        ("motor_dead", "motor_restore", "STALL"),
     ],
 )
 def test_scheduled_sensor_or_motor_fault(tmp_path, kind, restore, verdict):
