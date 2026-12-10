@@ -1,0 +1,16 @@
+schema: 1
+seed: 1
+defaults:
+  size: 33mm
+  counts_per_revolution: 10856
+  hall_offset_degrees: -2
+  backlash_degrees: 0.5
+rows:
+  - modules:
+      - uid: 0102030405060708090a0b0c
+      - uid: 1112131415161718191a1b1c
+        hall_offset_degrees: -1
+        backlash_degrees: 0.6
+      - uid: 2122232425262728292a2b2c
+        hall_offset_degrees: -3
+        backlash_degrees: 0.4

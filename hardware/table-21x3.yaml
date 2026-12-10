@@ -1,0 +1,10 @@
+schema: 1
+defaults:
+  size: 33mm
+  counts_per_revolution: 10856
+  hall_offset_degrees: -2
+  backlash_degrees: 0.5
+rows:
+  - repeat: 21
+    modules:
+      - repeat: 3
