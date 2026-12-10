@@ -46,6 +46,19 @@ bool check_requests() {
   return sfctl::serviceBus() && !sfctl::serviceBus() && queue.usable &&
          queue.order == std::vector<int>{1, 2, 3};
 }
+
+bool check_full_queue() {
+  Queue queue;
+  if (!sfctl::postRequest(sfbus::ADDR_BCAST, sfbus::C_STATUS, nullptr, 0, 1, first, &queue))
+    return false;
+  while (sfctl::postRequest(sfbus::ADDR_BCAST, sfbus::C_STATUS, nullptr, 0, 1, nullptr, nullptr)) {
+  }
+  sfbus::Frame reply{};
+  // The first callback fills the slot it freed. The blocking call must keep
+  // servicing the queue until it can enqueue and complete its own request.
+  return sfctl::request(sfbus::ADDR_BCAST, sfbus::C_STATUS, reply) && queue.usable &&
+         queue.order == std::vector<int>{1, 3} && !sfctl::serviceBus();
+}
 } // namespace
 
 int main() {
@@ -75,6 +88,10 @@ int main() {
   }
   if (!check_requests()) {
     std::fputs("cooperative request dispatch violated FIFO or callback rules\n", stderr);
+    return 1;
+  }
+  if (!check_full_queue()) {
+    std::fputs("blocking request failed after a callback refilled the queue\n", stderr);
     return 1;
   }
   return 0;
