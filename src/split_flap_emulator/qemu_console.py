@@ -202,11 +202,23 @@ class ModelTransport:
             time.sleep(0.001)
 
     def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
-        if kind != "reset":
+        if kind not in {
+            "reset",
+            "hall_stuck_high",
+            "hall_stuck_low",
+            "hall_restore",
+            "motor_jam",
+            "motor_restore",
+        }:
             raise BackendError(f"scenario fault {kind!r} is unavailable")
         if not 1 <= module <= 1024:
             raise BackendError(f"module {module} is outside the supported hardware range")
-        self._request(f"reset {module} {at_ms * 1_000_000}", time.monotonic() + timeout_s)
+        command = (
+            f"reset {module} {at_ms * 1_000_000}"
+            if kind == "reset"
+            else (f"fault {module} {at_ms * 1_000_000} {kind}")
+        )
+        self._request(command, time.monotonic() + timeout_s)
 
 
 @contextmanager

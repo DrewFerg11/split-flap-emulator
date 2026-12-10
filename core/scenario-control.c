@@ -5,13 +5,15 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-struct sfemu_scheduled_reset {
+struct sfemu_scheduled_module_event {
   vclock_time_t at;
   size_t index;
-  struct sfemu_scheduled_reset *next;
+  int fault; /* zero means a firmware reset */
+  struct sfemu_scheduled_module_event *next;
 };
 
 int sfemu_scenario_control_open(sfemu_scenario_control *control, int fd) {
@@ -31,25 +33,36 @@ void sfemu_scenario_control_close(sfemu_scenario_control *control) {
   if (control->fd >= 0)
     close(control->fd);
   control->fd = -1;
-  while (control->resets != NULL) {
-    struct sfemu_scheduled_reset *reset = control->resets;
-    control->resets = reset->next;
+  while (control->pending != NULL) {
+    struct sfemu_scheduled_module_event *reset = control->pending;
+    control->pending = reset->next;
     free(reset);
   }
 }
 
 int sfemu_scenario_advance(sfemu_scenario_control *control, sfemu_world *world, vclock_time_t now) {
-  while (control->resets != NULL && control->resets->at <= now) {
-    struct sfemu_scheduled_reset *reset = control->resets;
-    control->resets = reset->next;
+  while (control->pending != NULL && control->pending->at <= now) {
+    struct sfemu_scheduled_module_event *reset = control->pending;
+    control->pending = reset->next;
     int status = sfemu_world_advance(world, reset->at);
     if (status == 0)
-      status = sfemu_world_reset_module(world, reset->index, 5000);
+      status = reset->fault ? sfemu_world_fault_module(world, reset->index, reset->fault)
+                            : sfemu_world_reset_module(world, reset->index, 5000);
     free(reset);
     if (status != 0)
       return -1;
   }
   return sfemu_world_advance(world, now);
+}
+
+static int fault_from_name(const char *name) {
+  static const char *const names[] = {
+      "hall_stuck_high", "hall_stuck_low", "hall_restore", "motor_jam", "motor_restore",
+  };
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+    if (strcmp(name, names[i]) == 0)
+      return (int)i + SFEMU_FAULT_HALL_HIGH;
+  return -1;
 }
 
 void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *world) {
@@ -63,6 +76,8 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
   unsigned module;
   int64_t at;
   char extra;
+  char fault_name[32];
+  int fault = 0;
   int length;
   if (sscanf(request, "state %u %c", &module, &extra) == 1 && module <= world->module_count) {
     vclock_time_t busy_until = control->bus_busy_until;
@@ -76,16 +91,20 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
     length = snprintf(reply, sizeof reply, "ok %" PRId64 " %" PRId64 " %u %u %" PRIu64, world->now,
                       world->now - busy_until, client ? client->flaps : 0,
                       client ? client->microflaps : 0, client ? client->generations : 0);
-  } else if (sscanf(request, "reset %u %" SCNd64 " %c", &module, &at, &extra) == 2 && module > 0 &&
-             module <= world->module_count && at > world->now) {
-    struct sfemu_scheduled_reset *reset = malloc(sizeof *reset);
+  } else if ((sscanf(request, "reset %u %" SCNd64 " %c", &module, &at, &extra) == 2 ||
+              (sscanf(request, "fault %u %" SCNd64 " %31s %c", &module, &at, fault_name, &extra) ==
+                   3 &&
+               (fault = fault_from_name(fault_name)) > 0)) &&
+             module > 0 && module <= world->module_count && at > world->now) {
+    struct sfemu_scheduled_module_event *reset = malloc(sizeof *reset);
     if (reset == NULL) {
-      length = snprintf(reply, sizeof reply, "error cannot allocate scheduled reset");
+      length = snprintf(reply, sizeof reply, "error cannot allocate scheduled fault");
     } else {
-      struct sfemu_scheduled_reset **next = &control->resets;
+      struct sfemu_scheduled_module_event **next = &control->pending;
       while (*next != NULL && (*next)->at <= at)
         next = &(*next)->next;
-      *reset = (struct sfemu_scheduled_reset){.at = at, .index = module - 1, .next = *next};
+      *reset = (struct sfemu_scheduled_module_event){
+          .at = at, .index = module - 1, .fault = fault, .next = *next};
       *next = reset;
       length = snprintf(reply, sizeof reply, "ok");
     }

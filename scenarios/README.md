@@ -23,9 +23,11 @@ range from 0 to 0.5 flaps.
 The QEMU controller runs continuously. `advance` waits for at least the
 requested virtual time after the step begins. Settling uses the simulated bus
 and motor state. Flap assertions sample the actual model position. The QEMU
-backend supports the `reset` fault for a native module. A reset must be
-scheduled before its absolute virtual timestamp and preserves the model's
-physical state. Unsupported fault kinds fail with the scenario and step number.
+and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
+`hall_restore`, `motor_jam` and `motor_restore` on a native module. Faults
+must be scheduled before their absolute virtual timestamp. A firmware reset
+preserves the physical state and active physical faults. Unsupported fault
+kinds fail with the scenario and step number.
 
 With the binaries and image listed in [the QEMU guide](../qemu/README.md),
 install the development dependencies and run

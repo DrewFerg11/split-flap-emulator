@@ -117,6 +117,7 @@ public:
 struct Resume {
   sfemu_module module;
   bool enum_in;
+  uint8_t hall_fault;
 };
 
 /* Counters the tests and diagnostics read; nothing in the firmware sees
