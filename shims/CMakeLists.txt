@@ -35,3 +35,7 @@ else()
         COMMAND sh -c "echo 'module native build skipped: firmware tree has no hardware seam'; exit 77")
     set_tests_properties(module-native-skipped PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+if(TARGET sfemu_controller_bench AND TARGET sfemu-module)
+    add_subdirectory(native)
+endif()

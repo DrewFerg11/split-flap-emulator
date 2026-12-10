@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from split_flap_emulator import buildinfo, scenario
 from split_flap_emulator.hardware import load as load_wall
-from split_flap_emulator.qemu_console import launch_scenario
+from split_flap_emulator.qemu_console import launch_native, launch_scenario, native_programs
 
 
 def _write_json(directory: Path, name: str, value: dict) -> None:
@@ -40,9 +40,9 @@ def run_case(
     speed: str,
     seed: int | None,
 ) -> tuple[int, str | None]:
-    """Run QEMU with a private flash image and save artifacts on assertion failure."""
-    if mode != "qemu":
-        raise scenario.BackendError("native controller execution is unavailable until P5.4")
+    """Use a private runtime directory and save artifacts on assertion failure."""
+    if mode == "native":
+        native_programs()
     case = scenario.load(source)
     wall = load_wall(hardware) if hardware.suffix.lower() in {".yaml", ".yml"} else None
     module_count = len(wall.core["modules"]) if wall else _module_count(hardware)
@@ -71,9 +71,10 @@ def run_case(
             if wall:
                 _write_json(scratch, "hardware.json", wall.core)
                 hardware = scratch / "hardware.json"
-            with launch_scenario(
+            launch = launch_native if mode == "native" else launch_scenario
+            with launch(
                 hardware.resolve(),
-                scratch / "flash.bin",
+                scratch / ("settings" if mode == "native" else "flash.bin"),
                 seed,
                 realtime=speed == "realtime",
             ) as transport:

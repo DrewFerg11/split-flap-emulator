@@ -50,3 +50,29 @@ jobs:
       - name: pio test -e native (${{ matrix.project }})
         working-directory: ${{ runner.temp }}/firmware/firmware/${{ matrix.project }}
         run: pio test -e native
+
+  native-wall:
+    name: native controller and wall
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and exercise the native wall from YAML
+        run: |
+          bash tools/dev.sh bash -c '
+            set -euo pipefail
+            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            if [ ! -f build/release/firmware/firmware/controller/lib/sfctl/src/bench.h ]; then
+              echo "Native wall unavailable at the current firmware pin"
+              exit 0
+            fi
+            cmake --build build/release --target sfemu-native-wall sfemu-module test-controller-bench
+            ctest --test-dir build/release -R "test-controller-bench|native-wall-console" --output-on-failure
+            python3 -m venv /tmp/native-wall
+            /tmp/native-wall/bin/pip install -q -e ".[dev]"
+            export SFEMU_NATIVE_WALL=/workspace/build/release/shims/native/sfemu-native-wall
+            export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
+            python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
+            /tmp/native-wall/bin/python tools/build_info.py --fetch /tmp/native-source.json --compiler gcc --out /tmp/native-identity.json
+            SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
+          '
