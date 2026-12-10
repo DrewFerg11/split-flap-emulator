@@ -1,0 +1,104 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parents[1] / "tools" / "compare_baseline.py"
+
+
+def invoke(*args):
+    return subprocess.run(
+        [sys.executable, TOOL, *args], capture_output=True, text=True, check=False
+    )
+
+
+def make_run(path, *, error=3, lead=64, duration=0.25, status="passed"):
+    path.mkdir()
+    (path / "report.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "status": status,
+                "scenario": "Example",
+                "mode": "native",
+                "speed": "max",
+                "seed": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (path / "timeline.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "events": [
+                    {
+                        "step": 1,
+                        "action": "wait_for",
+                        "started_s": 0.25,
+                        "ended_s": 0.25 + duration,
+                        "status": "passed",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (path / "console.log").write_text(
+        f"[1] at flap 5: showing 5.02, error {error:+d} counts, lead now {lead}, peak 89 mA\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_capture_detects_behavior_change(tmp_path):
+    reference = make_run(tmp_path / "reference")
+    baseline = tmp_path / "baseline.json"
+    assert (
+        invoke(
+            "capture", reference, baseline, "--error-counts", "2", "--lead-counts", "0"
+        ).returncode
+        == 0
+    )
+    within = make_run(tmp_path / "within", error=5, duration=3)
+    assert invoke("check", within, baseline).returncode == 0
+    changed = make_run(tmp_path / "changed", error=-4, lead=66)
+    result = invoke("check", changed, baseline)
+    assert result.returncode == 1
+    assert "moves[1].error_counts" in result.stdout
+    assert "moves[1].lead_counts" in result.stdout
+
+
+def test_timing_and_missing_move(tmp_path):
+    reference = make_run(tmp_path / "reference")
+    baseline = tmp_path / "baseline.json"
+    result = invoke(
+        "capture",
+        reference,
+        baseline,
+        "--error-counts",
+        "0",
+        "--lead-counts",
+        "0",
+        "--step-seconds",
+        "0.1",
+    )
+    assert result.returncode == 0
+    changed = make_run(tmp_path / "changed", duration=1)
+    (changed / "console.log").write_text("", encoding="utf-8")
+    result = invoke("check", changed, baseline)
+    assert result.returncode == 1
+    assert "steps[1].step_seconds" in result.stdout
+    assert "moves: expected 1, observed 0" in result.stdout
+
+
+def test_failed_run_and_existing_baseline_are_rejected(tmp_path):
+    baseline = tmp_path / "baseline.json"
+    args = ["--error-counts", "0", "--lead-counts", "0"]
+    failed = make_run(tmp_path / "failed", status="failed")
+    assert invoke("capture", failed, baseline, *args).returncode == 2
+    assert not baseline.exists()
+    passing = make_run(tmp_path / "passing")
+    baseline.write_text("keep this", encoding="utf-8")
+    assert invoke("capture", passing, baseline, *args).returncode == 2
+    assert baseline.read_text() == "keep this"
