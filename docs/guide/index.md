@@ -22,4 +22,5 @@ To run the emulator on firmware pull requests, see
 
 For contributors: [development container](../development.md),
 [regression baselines](../scenario-baselines.md), the
+[performance baselines](../performance.md), the
 [module model](../module-model.md) and the [QEMU build](../../qemu/README.md).
