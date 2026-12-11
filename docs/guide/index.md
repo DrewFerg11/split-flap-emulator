@@ -17,6 +17,9 @@ Read the pages in this order:
 5. [Modes](modes.md): native and QEMU, and which to use.
 6. [Known limits](limits.md): what the emulator does not check.
 
+To run the emulator on firmware pull requests, see
+[the reusable workflow](../reusable-workflow.md).
+
 For contributors: [development container](../development.md),
 [regression baselines](../scenario-baselines.md), the
 [module model](../module-model.md) and the [QEMU build](../../qemu/README.md).

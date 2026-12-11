@@ -1,0 +1,89 @@
+# Run the emulator's native scenarios against a firmware revision. The
+# firmware repository calls this on its own pull requests:
+#
+#   jobs:
+#     emulator:
+#       uses: DrewFerg11/split-flap-emulator/.github/workflows/reusable-native.yml@<emulator tag or sha>
+#       with:
+#         firmware-ref: ${{ github.sha }}
+#
+# Pin the emulator version in the `uses:` reference; emulator-ref (default
+# main) chooses the scenario and tool sources and should name the same
+# version. See docs/reusable-workflow.md.
+name: Reusable / Native
+
+on:
+  workflow_call:
+    inputs:
+      firmware-ref:
+        description: Commit, branch or tag of the firmware to test.
+        type: string
+        required: true
+      firmware-repository:
+        description: Firmware repository (owner/name).
+        type: string
+        default: DrewFerg11/split-flap
+      emulator-ref:
+        description: Emulator commit, branch or tag supplying scenarios and tools.
+        type: string
+        default: main
+    outputs:
+      firmware-commit:
+        description: The full commit the scenarios ran against.
+        value: ${{ jobs.native.outputs.firmware-commit }}
+      result:
+        description: passed when every native scenario passed.
+        value: ${{ jobs.native.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: native scenarios at ${{ inputs.firmware-ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      firmware-commit: ${{ steps.firmware.outputs.commit }}
+      result: ${{ steps.scenarios.outputs.result }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: DrewFerg11/split-flap-emulator
+          ref: ${{ inputs.emulator-ref }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ inputs.firmware-repository }}
+          ref: ${{ inputs.firmware-ref }}
+          path: firmware-src
+          persist-credentials: false
+      - id: firmware
+        name: Record the firmware revision
+        run: |
+          set -euo pipefail
+          python3 tools/fetch_firmware.py --local firmware-src > firmware-source.json
+          python3 -c "import json; print('commit=' + json.load(open('firmware-source.json'))['commit'])" >> "$GITHUB_OUTPUT"
+      - id: scenarios
+        name: Build the native wall and run the scenarios
+        run: |
+          set -euo pipefail
+          echo "result=failed" >> "$GITHUB_OUTPUT"
+          bash tools/dev.sh bash -c '
+            set -euo pipefail
+            cmake -S . -B build/reusable -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DSFEMU_MODULE_FIRMWARE_DIR=/workspace/firmware-src/firmware \
+              -DSFEMU_CONTROLLER_FIRMWARE_DIR=/workspace/firmware-src/firmware
+            if [ ! -f firmware-src/firmware/controller/lib/sfctl/src/bench.h ]; then
+              echo "::error::This firmware revision has no cooperative controller entry point, so the native wall cannot be built."
+              exit 1
+            fi
+            cmake --build build/reusable --target sfemu-native-wall sfemu-module
+            python3 -m venv /tmp/native-wall
+            /tmp/native-wall/bin/pip install -q -e ".[dev]"
+            /tmp/native-wall/bin/python tools/build_info.py --fetch firmware-source.json --compiler gcc --out /tmp/identity.json
+            export SFEMU_NATIVE_WALL=/workspace/build/reusable/shims/native/sfemu-native-wall
+            export SFEMU_MODULE=/workspace/build/reusable/shims/module/sfemu-module
+            SFEMU_NATIVE_BUILD_INFO=/tmp/identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
+          '
+          echo "result=passed" >> "$GITHUB_OUTPUT"
