@@ -62,6 +62,7 @@ jobs:
           bash tools/dev.sh bash -c '
             set -euo pipefail
             cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
             if [ ! -f build/release/firmware/firmware/controller/lib/sfctl/src/bench.h ]; then
               echo "Native wall unavailable at the current firmware pin"
               exit 0
@@ -72,7 +73,6 @@ jobs:
             /tmp/native-wall/bin/pip install -q -e ".[dev]"
             export SFEMU_NATIVE_WALL=/workspace/build/release/shims/native/sfemu-native-wall
             export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
-            python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
             /tmp/native-wall/bin/python tools/build_info.py --fetch /tmp/native-source.json --compiler gcc --out /tmp/native-identity.json
             SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
           '

@@ -75,11 +75,13 @@ public:
     auto seed_text = std::to_string(seed);
     for (uint32_t index = 0; index < count; ++index) {
       auto slot = std::to_string(index);
+      // Same process identity as the QEMU launcher's modules (qemu/glue.c).
+      auto name = "module" + slot;
       char report[] = "--report-state", enabled[] = "1";
       char *args[] = {
           module_program, hardware_path, slot.data(), seed_text.data(), fd >= 0 ? report : nullptr,
           enabled,        nullptr};
-      if (sfemu_world_add_module(&world_, slot.c_str(), module_program, args) < 0)
+      if (sfemu_world_add_module(&world_, name.c_str(), module_program, args) < 0)
         throw std::runtime_error("cannot register a wall module");
     }
     if (sfemu_world_start(&world_, 15000) != 0)
