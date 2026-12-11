@@ -1,0 +1,11 @@
+schema: 1
+name: Enumerate two uneven rows
+timeout_s: 15
+steps:
+  - wait_for: selected module
+  - send: enum
+  - wait_for: 3 modules placed
+  - assert_console: "[1] position 0 in its row"
+  - assert_console: "[2] position 0 in its row"
+  - assert_console: "[3] position 1 in its row"
+  - wait_settled:

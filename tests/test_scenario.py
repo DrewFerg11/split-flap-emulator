@@ -79,6 +79,19 @@ def test_console_timeout_includes_transcript(tmp_path):
     assert "3 modules placed" in str(err.value)
 
 
+def test_wait_for_all_accepts_out_of_order_lines(tmp_path):
+    scenario = load(write_scenario(tmp_path, "- wait_for_all: [placed, banner]"))
+    executor = Executor(Wall())
+    executor.run(scenario)
+    assert executor.transcript == ["banner", "3 modules placed"]
+
+
+def test_wait_for_all_reports_only_missing_lines(tmp_path):
+    scenario = load(write_scenario(tmp_path, "- wait_for_all: [placed, missing]"))
+    with pytest.raises(ScenarioFailure, match=r"did not see 'missing' within"):
+        Executor(Wall()).run(scenario)
+
+
 @pytest.mark.parametrize(
     ("steps", "message"),
     [

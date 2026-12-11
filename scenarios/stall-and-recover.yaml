@@ -1,0 +1,18 @@
+schema: 1
+name: Stall at low duty and recover at the normal duty
+timeout_s: 20
+steps:
+  - wait_for: selected module
+  - send: 1 set slow 5
+  - wait_for: "[1] saved"
+  - send: 1 set home 5
+  - wait_for: "[1] saved"
+  - send: 1 home
+  - wait_for: "[1] stopped: STALL"
+  - send: 1 set slow 20
+  - wait_for: "[1] saved"
+  - send: 1 set home 25
+  - wait_for: "[1] saved"
+  - send: 1 home
+  - wait_for: "[1] homed"
+  - wait_settled:

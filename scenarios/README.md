@@ -8,6 +8,7 @@ homing and movement against the QEMU controller with native module processes.
 | --- | --- |
 | `send` | One console command. Quote commands that begin with `*`. |
 | `wait_for` | A literal substring in the next lines received from the console. Consumes lines through the match. |
+| `wait_for_all` | A list of distinct literal substrings in the next console lines. All must appear within one timeout, in any order. |
 | `assert_console` | A literal substring in the lines already consumed since the most recent `send`. |
 | `advance` | Positive virtual milliseconds. |
 | `wait_settled` | Empty. Wait for all modules to be idle with a quiet bus for `quiet_ms`. |
@@ -29,3 +30,17 @@ physical state. Unsupported fault kinds fail with the scenario and step number.
 With the binaries and image listed in [the QEMU guide](../qemu/README.md),
 install the development dependencies and run
 `pytest tests/test_scenario_qemu.py -rs` to exercise the checked-in scenario.
+
+## Native regression scenarios
+
+Run the same three-module scenario with `--mode native`, or pair a
+scenario below with its wall description. The
+[baseline guide](../docs/scenario-baselines.md) covers capturing and
+checking run artifacts.
+
+| Scenario | Hardware | Checks |
+| --- | --- | --- |
+| [Mixed rows](mixed-wall-enumeration.yaml) | [Mixed sizes](../hardware/mixed-sizes.yaml) | All three modules are placed across two uneven rows. |
+| [Calibration](calibrate-module.yaml) | [Three modules](../hardware/three-modules.yaml) | The controller measures two revolutions and saves a flap offset. This currently exercises the procedure; the simulated stopping distance can bias the measured counts per revolution. |
+| [Stall and recovery](stall-and-recover.yaml) | [Three modules](../hardware/three-modules.yaml) | A low-duty home stalls and homing succeeds after restoring normal duties. |
+| [21-row move](table-21x3-move.yaml) | [21-row table](../hardware/table-21x3.yaml) | Every module is placed and reports completion of a broadcast flap move. Use the completion messages to check command handling; physical alignment still depends on braking accuracy. |
