@@ -61,8 +61,8 @@ jobs:
         run: |
           bash tools/dev.sh bash -c '
             set -euo pipefail
-            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
             python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
+            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
             if [ ! -f build/release/firmware/firmware/controller/lib/sfctl/src/bench.h ]; then
               echo "Native wall unavailable at the current firmware pin"
               exit 0
