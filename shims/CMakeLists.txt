@@ -16,6 +16,8 @@
 #
 # The tree is only read.
 
+add_subdirectory(controller)
+
 set(SFEMU_MODULE_FIRMWARE_DIR "${PROJECT_BINARY_DIR}/firmware/firmware" CACHE PATH
     "Firmware tree (the directory holding module/ and shared/) the module process builds from")
 
