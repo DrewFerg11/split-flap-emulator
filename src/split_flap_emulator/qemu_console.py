@@ -137,6 +137,11 @@ class Observation(NamedTuple):
     generation: int
 
 
+class BusObservation(NamedTuple):
+    delivered: int
+    collisions: int
+
+
 class ModelTransport:
     """Serial commands and model observations travel on separate channels."""
 
@@ -175,6 +180,14 @@ class ModelTransport:
     def observe(self, timeout_s: float, module: int = 0) -> Observation:
         """Read the current clock and idle duration, with an optional module snapshot."""
         return self._state(time.monotonic() + timeout_s, module)
+
+    def observe_bus(self, timeout_s: float) -> BusObservation:
+        """Read the cumulative on-wire byte and collision group counts."""
+        fields = self._request("bus", time.monotonic() + timeout_s)
+        try:
+            return BusObservation(*map(int, fields))
+        except (TypeError, ValueError) as exc:
+            raise BackendError("controller returned malformed bus counters") from exc
 
     def send(self, command: str) -> None:
         self.console.send(command + "\n")
@@ -220,6 +233,13 @@ class ModelTransport:
             else (f"fault {module} {at_ms * 1_000_000} {kind}")
         )
         self._request(command, time.monotonic() + timeout_s)
+
+    def set_bus_noise(
+        self, seed: int, drop_ppm: int, duplicate_ppm: int, bit_flip_ppm: int, timeout_s: float
+    ) -> None:
+        self._request(
+            f"noise {seed} {drop_ppm} {duplicate_ppm} {bit_flip_ppm}", time.monotonic() + timeout_s
+        )
 
 
 @contextmanager

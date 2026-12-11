@@ -79,6 +79,8 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
   char extra;
   char fault_name[32];
   int fault = 0;
+  uint64_t seed;
+  sfemu_bus_noise noise;
   int length;
   if (sscanf(request, "state %u %c", &module, &extra) == 1 && module <= world->module_count) {
     vclock_time_t busy_until = control->bus_busy_until;
@@ -92,6 +94,15 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
     length = snprintf(reply, sizeof reply, "ok %" PRId64 " %" PRId64 " %u %u %" PRIu64, world->now,
                       world->now - busy_until, client ? client->flaps : 0,
                       client ? client->microflaps : 0, client ? client->generations : 0);
+  } else if (strcmp(request, "bus") == 0) {
+    length = snprintf(reply, sizeof reply, "ok %" PRIu64 " %" PRIu64, world->bus->stats.delivered,
+                      world->bus->stats.collisions);
+  } else if (sscanf(request, "noise %10" SCNu64 " %7" SCNu32 " %7" SCNu32 " %7" SCNu32 " %c", &seed,
+                    &noise.drop_ppm, &noise.duplicate_ppm, &noise.bit_flip_ppm, &extra) == 4) {
+    if (seed > UINT32_MAX || sfemu_bus_set_noise(world->bus, (uint32_t)seed, &noise) != 0)
+      length = snprintf(reply, sizeof reply, "error invalid bus noise seed or rate");
+    else
+      length = snprintf(reply, sizeof reply, "ok");
   } else if ((sscanf(request, "reset %u %" SCNd64 " %c", &module, &at, &extra) == 2 ||
               (sscanf(request, "fault %u %" SCNd64 " %31s %c", &module, &at, fault_name, &extra) ==
                    3 &&

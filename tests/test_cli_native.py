@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(
         ("mixed-wall-enumeration", "mixed-sizes", "3 modules placed"),
         ("stall-and-recover", "three-modules", "[1] stopped: STALL"),
         ("calibrate-module", "three-modules", "so this is now flap 0 (saved)"),
+        ("bus-timeouts-and-recovery", "three-modules", "[1] no reply"),
     ],
 )
 def test_native_yaml_wall(tmp_path, scenario, hardware, expected):
@@ -60,6 +61,51 @@ def test_native_yaml_wall(tmp_path, scenario, hardware, expected):
     state = json.loads((output / "state.json").read_text())
     assert [m["module"] for m in state["modules"]] == [1, 2, 3]
     assert expected in (output / "console.log").read_text()
+
+
+def test_ping_retries_after_a_dropped_request_byte(tmp_path):
+    hardware = ROOT / "qemu" / "tests" / "hardware-3.json"
+    with launch_native(hardware, tmp_path / "settings", 1) as transport:
+        executor = Executor(transport)
+        executor.run(Scenario("Wait for startup", (Step("wait_for", "selected module"),)))
+
+        ping = Scenario("Ping module 1", (Step("send", "1 ping"), Step("wait_for", "[1] fw")))
+        before = transport.observe_bus(10).delivered
+        executor.run(ping)
+        clean_bytes = transport.observe_bus(10).delivered - before
+
+        # The seeded drop stream removes one byte from module 1's first
+        # request and keeps every byte of the retry and reply.
+        transport.set_bus_noise(35, 10_000, 0, 0, 10)
+        before = transport.observe_bus(10).delivered
+        executor.run(ping)
+        assert transport.observe_bus(10).delivered - before == clean_bytes + 6
+
+
+def test_discovery_retries_after_bus_clashes(tmp_path):
+    hardware = tmp_path / "hardware.json"
+    # With 21 eligible rows and eight slots, the discover round begins with
+    # more contenders than can reply without collisions.
+    modules = [
+        {
+            "row": row,
+            "counts_per_revolution": 10856,
+            "hall_offset_degrees": -2,
+            "backlash_degrees": 0.5,
+        }
+        for row in range(21)
+    ]
+    hardware.write_text(json.dumps({"schema": 1, "rows": len(modules), "modules": modules}))
+    with launch_native(hardware, tmp_path / "settings", 1) as transport:
+        executor = Executor(transport)
+        executor.run(Scenario("Wait for startup", (Step("wait_for", "selected module"),)))
+        before = transport.observe_bus(10).collisions
+        executor.run(
+            Scenario(
+                "Place all rows", (Step("send", "enum"), Step("wait_for", "21 modules placed"))
+            )
+        )
+        assert transport.observe_bus(10).collisions - before > 1
 
 
 def test_reset_restores_saved_setting(tmp_path):

@@ -38,6 +38,9 @@ class Wall:
     def schedule_fault(self, module, kind, at_ms, timeout_s):
         self.calls.append(("fault", module, kind, at_ms))
 
+    def set_bus_noise(self, seed, drop_ppm, duplicate_ppm, bit_flip_ppm, timeout_s):
+        self.calls.append(("noise", seed, drop_ppm, duplicate_ppm, bit_flip_ppm))
+
 
 def test_executes_actions_in_order(tmp_path):
     path = write_scenario(
@@ -47,6 +50,7 @@ def test_executes_actions_in_order(tmp_path):
         - wait_for: 3 modules placed
         - assert_console: 3 modules placed
         - inject_fault: {module: 1, kind: jam, at_ms: 300}
+        - set_bus_noise: {seed: 7, drop_ppm: 200000}
         - advance: 400
         - wait_settled:
         - assert_flap: {module: 1, flap: 0, tolerance_flaps: 0.2}
@@ -60,6 +64,7 @@ def test_executes_actions_in_order(tmp_path):
     assert wall.calls == [
         ("send", "enum"),
         ("fault", 1, "jam", 300),
+        ("noise", 7, 200000, 0, 0),
         ("advance", 400),
         ("settled", 45),
         ("drum", 1),
@@ -100,6 +105,12 @@ def test_wait_for_all_reports_only_missing_lines(tmp_path):
         ("- wait_settled: 0", "steps[1].wait_settled"),
         ("- assert_flap: {module: 1, flap: 0, tolerance_flaps: .nan}", "tolerance_flaps"),
         ("- inject_fault: {module: 0, kind: jam, at_ms: 0}", "steps[1].inject_fault.module"),
+        ("- set_bus_noise: {drop_ppm: 10}", "missing seed"),
+        ("- set_bus_noise: {seed: 4294967296}", "steps[1].set_bus_noise.seed"),
+        (
+            "- set_bus_noise: {seed: 1, duplicate_ppm: 1000001}",
+            "steps[1].set_bus_noise.duplicate_ppm",
+        ),
         ("- send: enum\n  send: home", "duplicate key 'send'"),
         ("- send: !!python/object:os.system {}", "could not determine a constructor"),
     ],
