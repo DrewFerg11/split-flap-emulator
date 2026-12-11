@@ -34,6 +34,7 @@ sfemu = "split_flap_emulator.cli:main"
 
 [project.optional-dependencies]
 dev = [
+    "markdown>=3.6",
     "pytest>=8.4",
     "ruff>=0.12",
 ]
