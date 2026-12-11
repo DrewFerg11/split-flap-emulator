@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
 
 import pytest
 
@@ -44,9 +45,37 @@ def write_run(path, *, events=None, status="passed", error=None):
     return path
 
 
+class _Scripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.found = []
+        self._open = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._open = (dict(attrs), [])
+
+    def handle_data(self, data):
+        if self._open is not None:
+            self._open[1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._open is not None:
+            self.found.append((self._open[0], "".join(self._open[1])))
+            self._open = None
+
+
+def scripts(html):
+    """Return (attributes, text) for each script element, parsed rather than matched."""
+    parser = _Scripts()
+    parser.feed(html)
+    parser.close()
+    return parser.found
+
+
 def embedded(html):
-    match = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
-    return json.loads(match.group(1))
+    ((_, text),) = [found for found in scripts(html) if found[0].get("id") == "data"]
+    return json.loads(text)
 
 
 def test_replay_embeds_the_run_and_nothing_external(tmp_path):
@@ -112,7 +141,7 @@ def test_replay_command(tmp_path, capsys):
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_page_script_is_valid_javascript(tmp_path):
     html = viewer.page({"live": True, "events": []})
-    script = re.findall(r"<script>(.*?)</script>", html, re.S)[-1]
+    script = [text for attrs, text in scripts(html) if not attrs][-1]
     source = tmp_path / "page.js"
     source.write_text(script, encoding="utf-8")
     result = subprocess.run(["node", "--check", str(source)], capture_output=True, text=True)
