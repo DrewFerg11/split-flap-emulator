@@ -1,0 +1,40 @@
+# Build the emulator image on pull requests without publishing it (plan P9.2;
+# publishing is Release / Container). The smoke checks prove the image runs
+# the tool and that it holds no firmware: the firmware is fetched and built at
+# run time.
+name: CI / Container
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-container-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: build and smoke-test the image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: docker build -t split-flap-emulator:ci .
+      - name: The tool runs and validates a checked-in scenario
+        run: |
+          docker run --rm split-flap-emulator:ci --version
+          docker run --rm split-flap-emulator:ci validate /opt/sfemu/scenarios/three-modules.yaml
+      - name: The image holds no firmware and no firmware-linked build
+        run: |
+          found="$(docker run --rm --entrypoint sh split-flap-emulator:ci -c \
+            'find / -xdev \( -name node.cpp -o -name sfemu-module -o -name sfemu-native-wall -o -name bench.h \) 2>/dev/null')"
+          if [ -n "$found" ]; then
+            echo "::error::firmware or a firmware-linked build is inside the image:"
+            echo "$found"
+            exit 1
+          fi
+      - name: The firmware is fetched and the module is built at run time
+        run: |
+          docker run --rm split-flap-emulator:ci build

@@ -25,3 +25,6 @@ Both modes need a build identity file that records which emulator and firmware
 sources were used; `tools/build_info.py` writes it. The firmware itself is
 fetched at the commit named in `firmware.json`; it is never part of this
 repository.
+
+A [container image](../container.md) packages the tool and toolchain and builds the
+firmware at run time.

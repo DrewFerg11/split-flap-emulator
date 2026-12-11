@@ -4,3 +4,6 @@
 # POSIX shell scripts must keep LF endings: a CRLF script from a Windows
 # checkout breaks inside the Linux development container.
 *.sh text eol=lf
+
+# The image build context is read by Linux tooling too.
+Dockerfile* text eol=lf
