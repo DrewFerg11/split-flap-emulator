@@ -66,3 +66,15 @@ set_target_properties(test-world PROPERTIES
 )
 add_test(NAME test-world COMMAND test-world)
 set_tests_properties(test-world PROPERTIES TIMEOUT 600)
+
+# Performance and stability of a 21-row wall (plan P10.4). Run by hand with
+# the thresholds in docs/performance.md, or through the perf test below.
+add_executable(bench-wall tests/bench-wall.cpp)
+target_include_directories(bench-wall PRIVATE "${fw}/shared")
+target_link_libraries(bench-wall PRIVATE sfemu_core)
+target_compile_definitions(bench-wall PRIVATE
+    SFEMU_TEST_MODULE_PATH="$<TARGET_FILE:sfemu-module>")
+add_dependencies(bench-wall sfemu-module)
+set_target_properties(bench-wall PROPERTIES
+    CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+)
