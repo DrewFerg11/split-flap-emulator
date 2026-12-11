@@ -102,3 +102,31 @@ def test_failed_run_and_existing_baseline_are_rejected(tmp_path):
     baseline.write_text("keep this", encoding="utf-8")
     assert invoke("capture", passing, baseline, *args).returncode == 2
     assert baseline.read_text() == "keep this"
+
+
+def test_hand_edited_tolerances_and_missing_baseline_are_rejected(tmp_path):
+    reference = make_run(tmp_path / "reference")
+    baseline = tmp_path / "baseline.json"
+    assert (
+        invoke(
+            "capture", reference, baseline, "--error-counts", "2", "--lead-counts", "0"
+        ).returncode
+        == 0
+    )
+    original = json.loads(baseline.read_text(encoding="utf-8"))
+    for metric, bad in (
+        ("error_counts", None),
+        ("lead_counts", True),
+        ("error_counts", False),
+        ("lead_counts", -1),
+        ("step_seconds", True),
+    ):
+        edited = json.loads(json.dumps(original))
+        edited["tolerances"][metric] = bad
+        baseline.write_text(json.dumps(edited), encoding="utf-8")
+        result = invoke("check", reference, baseline)
+        assert result.returncode == 2, (metric, bad)
+        assert "tolerances" in result.stderr
+    result = invoke("check", reference, tmp_path / "missing.json")
+    assert result.returncode == 2
+    assert "missing.json" in result.stderr
