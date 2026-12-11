@@ -35,6 +35,12 @@ int64_t g_physics = 0;
 int64_t g_motor_busy_until = 0;
 bool g_owed = false;
 
+/* Whether this instance continues a previous one, how long it stays dark, and
+ * the dark time the reset that is ending this instance asked for. */
+bool g_resumed = false;
+int64_t g_dark_ns = 0;
+int64_t g_next_dark_ns = 0;
+
 /* Pins and peripherals. */
 bool g_enum_in = false;
 bool g_enum_out = false;
@@ -246,6 +252,7 @@ void await_grant() {
     const Grant grant = g_link->wait();
     apply_due_faults();
     if (grant.wake != Wake::Advance) {
+      g_next_dark_ns = grant.wake == Wake::Reset ? grant.deadline : 0;
       g_link->terminate(grant.wake);
       return;
     }
@@ -284,6 +291,9 @@ void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step
   g_led = false;
   g_enum_out = false;
   g_hall_isr = nullptr;
+  g_resumed = resume != nullptr;
+  g_dark_ns = g_resumed ? resume->dark_ns : 0;
+  g_next_dark_ns = 0;
   g_hall_fault = SFEMU_FAULT_HALL_RESTORE;
   if (resume != nullptr &&
       (resume->hall_fault == SFEMU_FAULT_HALL_HIGH || resume->hall_fault == SFEMU_FAULT_HALL_LOW))
@@ -322,6 +332,22 @@ void advance(int64_t dt_ns) {
   }
 }
 
+void power_up() {
+  if (!g_resumed)
+    return;
+  g_pwm[1] = g_pwm[2] = 0;
+  apply_pwm();
+  report(SFEMU_REPORT_BUS_DRIVER, 0);
+  report(SFEMU_REPORT_ENUM_OUT, 0);
+  while (g_now < g_dark_ns) {
+    gate();
+    const int64_t left = g_dark_ns - g_now;
+    advance(left < g_step_ns ? left : g_step_ns);
+    drain_inputs();
+    g_rx_head = g_rx_tail = 0;
+  }
+}
+
 void gate() {
   while (g_now >= g_deadline) {
     await_grant();
@@ -338,6 +364,7 @@ void snapshot(Resume *out) {
   out->module = g_module;
   out->enum_in = g_enum_in;
   out->hall_fault = g_hall_fault;
+  out->dark_ns = g_next_dark_ns;
 }
 
 const sfemu_module &model() { return g_module; }

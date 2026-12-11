@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <stdexcept>
@@ -23,6 +24,7 @@
 extern "C" {
 #include "bus.h"
 #include "enum-chain.h"
+#include "scenario-control.h"
 #include "world.h"
 }
 #include "sfbus.h"
@@ -365,6 +367,86 @@ static void test_a_module_reset_by_re_exec_is_placed_again(void) {
   TEST_CHECK(rig.exchange(3, sfbus::C_PING) != nullptr);
 }
 
+static void test_a_power_loss_silences_the_module_until_the_supply_returns(void) {
+  Rig rig;
+  rig.start();
+  TEST_CHECK(rig.enumerate(false).size() == MODULES);
+  const size_t boots = rig.world.hub.clients[0].generations;
+  const vclock_time_t lost_at = rig.now();
+  REQUIRE(sfemu_world_power_cycle_module(&rig.world, 0, 60 * MS, 10000) == 0);
+  TEST_CHECK(rig.world.hub.clients[0].generations == boots + 1);
+
+  /* Module 1 would answer discovery now (it is unplaced after any reset and
+   * its ENUM_IN is high), but its supply is down: nothing comes back, while
+   * the modules that kept their power still answer. */
+  const uint8_t seed_byte = 9;
+  rig.run_until(lost_at + 2 * MS);
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1, 20 * MS) == nullptr);
+  TEST_CHECK(rig.now() < lost_at + 60 * MS);
+  TEST_CHECK(rig.exchange(2, sfbus::C_PING) != nullptr);
+
+  /* Once the supply returns the module boots fresh and answers again. */
+  rig.run_until(lost_at + 80 * MS);
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1) != nullptr);
+}
+
+/* Send one control command and return the reply text. */
+static std::string ask(int peer, sfemu_scenario_control *control, const sfemu_world *world,
+                       const std::string &command) {
+  REQUIRE(send(peer, command.data(), command.size(), 0) == (ssize_t)command.size());
+  sfemu_scenario_request(control, world);
+  char reply[128];
+  const ssize_t size = recv(peer, reply, sizeof(reply) - 1, MSG_DONTWAIT);
+  REQUIRE(size > 0);
+  return std::string(reply, (size_t)size);
+}
+
+static void test_the_control_channel_schedules_a_power_loss(void) {
+  Rig rig;
+  rig.start();
+  TEST_CHECK(rig.enumerate(false).size() == MODULES);
+  int pair[2];
+  REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) == 0);
+  sfemu_scenario_control control;
+  REQUIRE(sfemu_scenario_control_open(&control, pair[0]) == 0);
+
+  const vclock_time_t at = rig.now() + 10 * MS;
+  const std::string when = std::to_string(at);
+  /* Unknown modules, empty or absurd durations and times in the past are
+   * refused, and nothing is scheduled. */
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 0 " + when + " 1000000").rfind("error", 0) ==
+             0);
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 4 " + when + " 1000000").rfind("error", 0) ==
+             0);
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + when + " 0").rfind("error", 0) == 0);
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + when + " -5").rfind("error", 0) == 0);
+  TEST_CHECK(
+      ask(pair[1], &control, &rig.world, "power 1 " + when + " 600000000001").rfind("error", 0) ==
+      0);
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 1 1000000").rfind("error", 0) == 0);
+  TEST_CHECK(
+      ask(pair[1], &control, &rig.world, "power 1 " + when + " 1000000 extra").rfind("error", 0) ==
+      0);
+  TEST_CHECK(control.pending == nullptr);
+
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + when + " 40000000") == "ok");
+  const size_t boots = rig.world.hub.clients[0].generations;
+  /* Nothing happens before the time, and at it the module is power-cycled. */
+  REQUIRE(sfemu_scenario_advance(&control, &rig.world, at - 1) == 0);
+  TEST_CHECK(rig.world.hub.clients[0].generations == boots);
+  REQUIRE(sfemu_scenario_advance(&control, &rig.world, at + 1 * MS) == 0);
+  TEST_CHECK(rig.world.hub.clients[0].generations == boots + 1);
+  TEST_CHECK(rig.world.hub.clients[1].generations == 1);
+  /* It is dark now: discovery gets no answer from it. */
+  const uint8_t seed_byte = 9;
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1, 20 * MS) == nullptr);
+  rig.run_until(at + 60 * MS);
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1) != nullptr);
+
+  sfemu_scenario_control_close(&control);
+  close(pair[1]);
+}
+
 TEST_LIST = {
     {"three modules are placed in chain order", test_three_modules_are_placed_in_chain_order},
     {"each module homes against its own hall edge",
@@ -373,4 +455,7 @@ TEST_LIST = {
      test_the_trace_does_not_depend_on_the_idle_window},
     {"the same run replays identically", test_the_same_run_replays_identically},
     {"a module reset by re-exec is placed again", test_a_module_reset_by_re_exec_is_placed_again},
+    {"the control channel schedules a power loss", test_the_control_channel_schedules_a_power_loss},
+    {"a power loss silences the module until the supply returns",
+     test_a_power_loss_silences_the_module_until_the_supply_returns},
     {NULL, NULL}};

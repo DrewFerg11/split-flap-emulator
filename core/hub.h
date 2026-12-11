@@ -122,6 +122,14 @@ int sfemu_hub_deliver_shutdown(sfemu_hub *hub);
  * once that client has rebooted, -1 on timeout or error. */
 int sfemu_hub_reset_client(sfemu_hub *hub, size_t index, int timeout_ms);
 
+/* The same reset, but the fresh instance stays unpowered for dark_ns of its
+ * own time before it boots (see SFEMU_MSG_RESET). A dark_ns of 0 is an
+ * ordinary reset. Returns 0 once the instance has rebooted (it GREETs as soon
+ * as it is running, so its firmware starts only after the dark time), -1 on
+ * timeout or error. */
+int sfemu_hub_power_cycle_client(sfemu_hub *hub, size_t index, vclock_time_t dark_ns,
+                                 int timeout_ms);
+
 /* Deliver shutdowns, wait up to timeout_ms for every process to exit, then
  * SIGKILL stragglers and reap. Returns 0 when every client has exited. */
 int sfemu_hub_shutdown(sfemu_hub *hub, int timeout_ms);

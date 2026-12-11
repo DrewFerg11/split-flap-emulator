@@ -497,13 +497,21 @@ int sfemu_hub_deliver_shutdown(sfemu_hub *hub) {
 }
 
 int sfemu_hub_reset_client(sfemu_hub *hub, size_t index, int timeout_ms) {
+  return sfemu_hub_power_cycle_client(hub, index, 0, timeout_ms);
+}
+
+int sfemu_hub_power_cycle_client(sfemu_hub *hub, size_t index, vclock_time_t dark_ns,
+                                 int timeout_ms) {
+  if (index >= hub->count || dark_ns < 0) {
+    return -1;
+  }
   sfemu_hub_client *client = &hub->clients[index];
-  if (index >= hub->count || !client->alive || client->socket < 0) {
+  if (!client->alive || client->socket < 0) {
     return -1;
   }
 
   uint64_t generations_before = client->generations;
-  if (send_message(client->socket, SFEMU_MSG_RESET, 0, NULL, 0) != 0) {
+  if (send_message(client->socket, SFEMU_MSG_RESET, dark_ns, NULL, 0) != 0) {
     return -1;
   }
 

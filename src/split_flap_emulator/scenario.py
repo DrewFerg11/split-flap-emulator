@@ -12,6 +12,12 @@ import yaml
 
 from split_flap_emulator.yamlio import UniqueKeyLoader
 
+# Faults that cut a module's supply for a while and then restore it. A brownout
+# is the short kind: the supply sags below the reset threshold and recovers.
+POWER_FAULT_KINDS = {"power_loss", "brownout"}
+BROWNOUT_DEFAULT_MS = 10
+MAX_POWER_LOSS_MS = 600_000
+
 
 class ScenarioError(ValueError):
     """A scenario document failed validation."""
@@ -47,8 +53,13 @@ class Transport(Protocol):
 
     def drum(self, module: int, timeout_s: float) -> Drum: ...
 
-    def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
-        """Schedule a fault at an absolute time on the simulated clock."""
+    def schedule_fault(
+        self, module: int, kind: str, at_ms: int, timeout_s: float, duration_ms: int | None = None
+    ) -> None:
+        """Schedule a fault at an absolute time on the simulated clock.
+
+        duration_ms is how long the supply stays down for the power faults.
+        """
 
     def set_bus_noise(
         self, seed: int, drop_ppm: int, duplicate_ppm: int, bit_flip_ppm: int, timeout_s: float
@@ -134,15 +145,26 @@ def _step(raw, path: str) -> Step:
                 )
             return Step(action, args)
         case "inject_fault":
-            data = _mapping(value, path, {"module", "kind", "at_ms"})
-            return Step(
-                action,
-                {
-                    "module": _integer(data["module"], f"{path}.module", 1),
-                    "kind": _text(data["kind"], f"{path}.kind"),
-                    "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
-                },
-            )
+            data = _mapping(value, path, {"module", "kind", "at_ms"}, {"duration_ms"})
+            args = {
+                "module": _integer(data["module"], f"{path}.module", 1),
+                "kind": _text(data["kind"], f"{path}.kind"),
+                "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
+            }
+            if args["kind"] in POWER_FAULT_KINDS:
+                if "duration_ms" not in data and args["kind"] == "power_loss":
+                    raise ScenarioError(f"{path}: power_loss needs duration_ms")
+                duration = _integer(
+                    data.get("duration_ms", BROWNOUT_DEFAULT_MS), f"{path}.duration_ms", 1
+                )
+                if duration > MAX_POWER_LOSS_MS:
+                    raise ScenarioError(
+                        f"{path}.duration_ms: expected an integer <= {MAX_POWER_LOSS_MS}"
+                    )
+                args["duration_ms"] = duration
+            elif "duration_ms" in data:
+                raise ScenarioError(f"{path}.duration_ms: only power_loss and brownout take one")
+            return Step(action, args)
         case "set_bus_noise":
             rates = {"drop_ppm", "duplicate_ppm", "bit_flip_ppm"}
             data = _mapping(value, path, {"seed"}, rates)

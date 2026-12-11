@@ -82,7 +82,7 @@ public:
       case SFEMU_MSG_ADVANCE:
         return {sfemu_seam::Wake::Advance, message.time_ns};
       case SFEMU_MSG_RESET:
-        return {sfemu_seam::Wake::Reset, 0};
+        return {sfemu_seam::Wake::Reset, message.time_ns};
       case SFEMU_MSG_SHUTDOWN:
         return {sfemu_seam::Wake::Shutdown, 0};
       default:
@@ -233,6 +233,7 @@ int main(int argc, char *argv[]) {
     return 3;
   }
 
+  sfemu_seam::power_up();
   setup();
   for (;;) {
     sfemu_seam::gate();
