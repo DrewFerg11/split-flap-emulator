@@ -43,7 +43,9 @@ typedef enum {
   /* Client to hub: something happened at the header's local time.
    * Payload: opaque bytes (bus byte, pin edge, model tick detail). */
   SFEMU_MSG_EVENT = 3,
-  /* Hub to client: re-exec yourself now. No payload. */
+  /* Hub to client: re-exec yourself now. No payload. The header time is how
+   * long the fresh instance stays unpowered before it boots (0 for an
+   * ordinary reset), in the new instance's local nanoseconds. */
   SFEMU_MSG_RESET = 4,
   /* Hub to client: exit cleanly. No payload. */
   SFEMU_MSG_SHUTDOWN = 5,

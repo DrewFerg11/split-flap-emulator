@@ -151,6 +151,15 @@ bool sfemu_world_active(const sfemu_world *world);
 /* Reset module `index` by re-exec, as the microcontroller's reset would; its
  * physical state carries over. Returns 0, or -1 on timeout or error. */
 int sfemu_world_reset_module(sfemu_world *world, size_t index, int timeout_ms);
+
+/* Cut module `index`'s power for dark_ns and restore it: the chip resets, its
+ * outputs release (the motor coasts, the bus driver and ENUM_OUT go low), and
+ * the supply stays down for dark_ns of virtual time, during which the module
+ * hears nothing and answers nothing. Physical state carries over, so a drum
+ * that was turning keeps turning on its momentum. A dark_ns of 0 is a plain
+ * reset. Returns 0, or -1 on timeout or error. */
+int sfemu_world_power_cycle_module(sfemu_world *world, size_t index, vclock_time_t dark_ns,
+                                   int timeout_ms);
 /* Apply a physical fault at the world's current settled time. */
 int sfemu_world_fault_module(sfemu_world *world, size_t index, sfemu_module_fault fault);
 

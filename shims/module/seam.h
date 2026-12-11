@@ -87,7 +87,8 @@ enum class Wake { Advance, Shutdown, Reset };
 
 struct Grant {
   Wake wake;
-  /* The new local deadline, for Wake::Advance. */
+  /* The new local deadline, for Wake::Advance. For Wake::Reset, how long the
+   * fresh instance stays unpowered (0 for an ordinary reset). */
   int64_t deadline;
 };
 
@@ -118,6 +119,8 @@ struct Resume {
   sfemu_module module;
   bool enum_in;
   uint8_t hall_fault;
+  /* How long the next instance stays unpowered before its firmware starts. */
+  int64_t dark_ns;
 };
 
 /* Counters the tests and diagnostics read; nothing in the firmware sees
@@ -138,6 +141,16 @@ struct Stats {
  * is the grid. The link must outlive the run. */
 void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step_ns,
                const Resume *resume);
+
+/* Bring a resumed instance up the way a reset chip comes up, before the
+ * firmware's setup() runs; a first boot does nothing. A reset chip's pins
+ * float, so the motor coasts and the bus driver and ENUM_OUT the dead
+ * instance may have left asserted are released. When the reset was a power
+ * loss, local time then runs on, with the supply down, until the dark time is
+ * over: the physics keep stepping (a spinning drum coasts), the module hears
+ * and answers nothing, and no hall interrupt is delivered. The ENUM_IN level
+ * is only a wire and is still tracked. */
+void power_up();
 
 /* Queue an input for local time at_ns (see protocol.h). A time already
  * past is applied at the next poll. */

@@ -214,9 +214,13 @@ class ModelTransport:
                 return Drum(state.microflaps / 1_000_000, state.flaps)
             time.sleep(0.001)
 
-    def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
+    def schedule_fault(
+        self, module: int, kind: str, at_ms: int, timeout_s: float, duration_ms: int | None = None
+    ) -> None:
         if kind not in {
             "reset",
+            "power_loss",
+            "brownout",
             "hall_stuck_high",
             "hall_stuck_low",
             "hall_restore",
@@ -227,11 +231,14 @@ class ModelTransport:
             raise BackendError(f"scenario fault {kind!r} is unavailable")
         if not 1 <= module <= 1024:
             raise BackendError(f"module {module} is outside the supported hardware range")
-        command = (
-            f"reset {module} {at_ms * 1_000_000}"
-            if kind == "reset"
-            else (f"fault {module} {at_ms * 1_000_000} {kind}")
-        )
+        if kind in {"power_loss", "brownout"}:
+            if duration_ms is None:
+                raise BackendError(f"scenario fault {kind!r} needs a duration")
+            command = f"power {module} {at_ms * 1_000_000} {duration_ms * 1_000_000}"
+        elif kind == "reset":
+            command = f"reset {module} {at_ms * 1_000_000}"
+        else:
+            command = f"fault {module} {at_ms * 1_000_000} {kind}"
         self._request(command, time.monotonic() + timeout_s)
 
     def set_bus_noise(

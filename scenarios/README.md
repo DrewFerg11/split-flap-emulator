@@ -13,7 +13,7 @@ homing and movement against the QEMU controller with native module processes.
 | `advance` | Positive virtual milliseconds. |
 | `wait_settled` | Empty. Wait for all modules to be idle with a quiet bus for `quiet_ms`. |
 | `assert_flap` | Mapping with one-based hardware `module`, zero-based `flap`, and optional `tolerance_flaps`. Distance wraps at the end of the drum. |
-| `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, and absolute virtual time `at_ms`. |
+| `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, absolute virtual time `at_ms`, and `duration_ms` for `power_loss` (required) and `brownout` (default 10). |
 | `set_bus_noise` | Replace RX noise using a 32-bit `seed` and optional `drop_ppm`, `duplicate_ppm`, and `bit_flip_ppm` rates (0 to 1,000,000 each). Omitted rates are zero. |
 
 Defaults are 30 wall-clock seconds per wait, a 20 virtual millisecond quiet
@@ -25,9 +25,18 @@ The QEMU controller runs continuously. `advance` waits for at least the
 requested virtual time after the step begins. Settling uses the simulated bus
 and motor state. Flap assertions sample the actual model position. The QEMU
 and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
-`hall_restore`, `motor_jam`, `motor_dead` and `motor_restore` on a native module. Faults
-must be scheduled before their absolute virtual timestamp. A firmware reset
-preserves the physical state and active physical faults. Unsupported fault
+`hall_restore`, `motor_jam`, `motor_dead`, `motor_restore`, `power_loss` and
+`brownout` on a native module. Faults must be scheduled before their absolute
+virtual timestamp. A firmware reset preserves the physical state and active
+physical faults. A reset chip's pins float, so the motor coasts and the bus
+driver and enumeration output are released.
+
+`power_loss` and `brownout` reset the module and then keep its supply down for
+`duration_ms` of virtual time: the drum coasts on its momentum, the module hears
+and answers nothing, and no hall edge reaches it. When the supply returns the
+firmware boots fresh, reports itself unplaced, and the controller must place it
+again and re-push its saved settings. A brownout is the short kind (a sag below
+the reset threshold, 10 ms unless set); the mechanics are the same. Unsupported fault
 kinds fail with the scenario and step number.
 
 `set_bus_noise` applies to each receiver immediately and replaces the
