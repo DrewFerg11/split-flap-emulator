@@ -40,12 +40,14 @@ bool g_enum_in = false;
 bool g_enum_out = false;
 bool g_led = false;
 void (*g_hall_isr)() = nullptr;
+uint8_t g_hall_fault = SFEMU_FAULT_HALL_RESTORE;
 int32_t g_encoder_origin = 0;
 uint32_t g_pwm[3] = {0, 0, 0};
 
 /* The bus UART. */
 int64_t g_byte_ns = 40000;
 std::deque<Input> g_inputs;
+std::deque<Input> g_faults;
 uint8_t g_rx[RX_CAPACITY + 1];
 unsigned g_rx_head = 0;
 unsigned g_rx_tail = 0;
@@ -112,6 +114,21 @@ void apply_pwm() {
 
 /* ---- the model ---- */
 
+bool hall_low() {
+  if (g_hall_fault == SFEMU_FAULT_HALL_HIGH)
+    return false;
+  if (g_hall_fault == SFEMU_FAULT_HALL_LOW)
+    return true;
+  return sfemu_drum_hall_low(&g_module.drum);
+}
+
+void hall_falling() {
+  if (g_hall_isr != nullptr) {
+    g_stats.hall_edges++;
+    g_hall_isr();
+  }
+}
+
 /* One physics step of dt, starting at local time base. A step that turns the
  * drum by more than half the magnet's width is halved and retried, so a
  * coarse grid can never carry the magnet past the sensor unseen. When the
@@ -130,7 +147,8 @@ void physics_step(int64_t base, int64_t dt) {
     physics_step(base + dt / 2, dt - dt / 2);
     return;
   }
-  if (hall_was_low || !sfemu_drum_hall_low(&g_module.drum) || g_hall_isr == nullptr) {
+  if (g_hall_fault != SFEMU_FAULT_HALL_RESTORE || hall_was_low ||
+      !sfemu_drum_hall_low(&g_module.drum) || g_hall_isr == nullptr) {
     return;
   }
 
@@ -152,10 +170,45 @@ void physics_step(int64_t base, int64_t dt) {
   if (edge > g_now) {
     g_now = edge;
   }
-  g_stats.hall_edges++;
-  g_hall_isr();
+  hall_falling();
   if (dt > high) {
     sfemu_module_step(&g_module, dt - high);
+  }
+}
+
+void apply_fault(uint8_t kind) {
+  if (g_physics < g_now) {
+    physics_step(g_physics, g_now - g_physics);
+    g_physics = g_now;
+  }
+  const bool was_low = hall_low();
+  switch (kind) {
+  case SFEMU_FAULT_HALL_HIGH:
+  case SFEMU_FAULT_HALL_LOW:
+  case SFEMU_FAULT_HALL_RESTORE:
+    g_hall_fault = kind;
+    if (!was_low && hall_low())
+      hall_falling();
+    break;
+  case SFEMU_FAULT_MOTOR_JAM:
+    g_module.jammed = true;
+    g_module.motor.speed_rad_s = 0.0;
+    break;
+  case SFEMU_FAULT_MOTOR_RESTORE:
+    g_module.jammed = false;
+    g_module.motor_disconnected = false;
+    break;
+  case SFEMU_FAULT_MOTOR_DEAD:
+    g_module.motor_disconnected = true;
+    break;
+  }
+}
+
+void apply_due_faults() {
+  while (!g_faults.empty() && g_faults.front().at <= g_now) {
+    const auto fault = g_faults.front().record.value;
+    g_faults.pop_front();
+    apply_fault(fault);
   }
 }
 
@@ -163,8 +216,11 @@ void physics_step(int64_t base, int64_t dt) {
  * its grid on the way. */
 void run_to(int64_t target) {
   while (g_now < target) {
+    apply_due_faults();
+    const int64_t limit =
+        g_faults.empty() || g_faults.front().at > target ? target : g_faults.front().at;
     const int64_t grid_end = g_physics + g_step_ns;
-    if (grid_end <= target) {
+    if (grid_end <= limit) {
       const bool was_busy = motor_busy();
       physics_step(g_physics, g_step_ns);
       if (was_busy || motor_busy())
@@ -174,9 +230,10 @@ void run_to(int64_t target) {
         g_now = grid_end;
       }
     } else {
-      g_now = target;
+      g_now = limit;
     }
   }
+  apply_due_faults();
 }
 
 /* The deadline is reached: acknowledge it and take the next message. */
@@ -187,6 +244,7 @@ void await_grant() {
       g_owed = false;
     }
     const Grant grant = g_link->wait();
+    apply_due_faults();
     if (grant.wake != Wake::Advance) {
       g_link->terminate(grant.wake);
       return;
@@ -226,9 +284,14 @@ void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step
   g_led = false;
   g_enum_out = false;
   g_hall_isr = nullptr;
+  g_hall_fault = SFEMU_FAULT_HALL_RESTORE;
+  if (resume != nullptr &&
+      (resume->hall_fault == SFEMU_FAULT_HALL_HIGH || resume->hall_fault == SFEMU_FAULT_HALL_LOW))
+    g_hall_fault = resume->hall_fault;
   g_encoder_origin = 0;
   g_pwm[1] = g_pwm[2] = 0;
   g_inputs.clear();
+  g_faults.clear();
   g_rx_head = g_rx_tail = 0;
   g_byte_ns = 40000;
   if (resume != nullptr) {
@@ -244,7 +307,10 @@ void push_input(int64_t at_ns, const sfemu_record &record) {
   Input input;
   input.at = at_ns;
   input.record = record;
-  g_inputs.push_back(input);
+  if (record.kind == SFEMU_INPUT_MODULE_FAULT)
+    g_faults.push_back(input);
+  else
+    g_inputs.push_back(input);
 }
 
 int64_t now_ns() { return g_now; }
@@ -271,6 +337,7 @@ void snapshot(Resume *out) {
   }
   out->module = g_module;
   out->enum_in = g_enum_in;
+  out->hall_fault = g_hall_fault;
 }
 
 const sfemu_module &model() { return g_module; }
@@ -326,7 +393,7 @@ void encZero() { g_encoder_origin = sfemu_drum_encoder_count(&g_module.drum); }
 
 void hallInit(void (*onFalling)()) { g_hall_isr = onFalling; }
 
-bool hallActive() { return sfemu_drum_hall_low(&g_module.drum); }
+bool hallActive() { return hall_low(); }
 
 uint32_t pwmInit() {
   g_pwm[1] = g_pwm[2] = 0;

@@ -3,12 +3,12 @@
 
 #include "world.h"
 
-struct sfemu_scheduled_reset;
+struct sfemu_scheduled_module_event;
 
 typedef struct sfemu_scenario_control {
   int fd;
   vclock_time_t bus_busy_until;
-  struct sfemu_scheduled_reset *resets;
+  struct sfemu_scheduled_module_event *pending;
 } sfemu_scenario_control;
 
 /* A negative fd disables the channel. A successful open takes ownership. */

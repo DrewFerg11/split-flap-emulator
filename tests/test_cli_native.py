@@ -95,3 +95,57 @@ def test_reset_restores_saved_setting(tmp_path):
         )
         assert transport.observe(10, module=1).generation == before.generation + 1
         assert re.search(r"^\s+slow\s+24\s", "\n".join(executor.transcript), re.MULTILINE)
+
+
+@pytest.mark.parametrize(
+    ("kind", "restore", "verdict"),
+    [
+        ("hall_stuck_high", "hall_restore", "NO HALL EDGE"),
+        ("hall_stuck_low", "hall_restore", "NO HALL EDGE"),
+        ("motor_jam", "motor_restore", "OVERCURRENT"),
+        ("motor_dead", "motor_restore", "STALL"),
+    ],
+)
+def test_scheduled_sensor_or_motor_fault(tmp_path, kind, restore, verdict):
+    hardware = ROOT / "qemu" / "tests" / "hardware-3.json"
+    with launch_native(hardware, tmp_path / "settings", 1) as transport:
+        executor = Executor(transport)
+        executor.run(
+            Scenario(
+                "Prepare the module",
+                (
+                    Step("wait_for", "selected module"),
+                    Step("send", "1 set ilim 600"),
+                    Step("wait_for", "[1] saved"),
+                ),
+            )
+        )
+
+        def inject(name):
+            at_ms = transport.observe(10).time_ns // 1_000_000 + 1_000
+            return Step("inject_fault", {"module": 1, "kind": name, "at_ms": at_ms})
+
+        executor.run(
+            Scenario(
+                "Apply the fault and read the verdict",
+                (
+                    inject(kind),
+                    Step("advance", 1_100),
+                    Step("send", "1 home"),
+                    Step("wait_for", f"[1] stopped: {verdict}"),
+                ),
+                timeout_s=10,
+            )
+        )
+        executor.run(
+            Scenario(
+                "Clear the fault and home again",
+                (
+                    inject(restore),
+                    Step("advance", 1_100),
+                    Step("send", "1 home"),
+                    Step("wait_for", "[1] homed"),
+                ),
+                timeout_s=10,
+            )
+        )
