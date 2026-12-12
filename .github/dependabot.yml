@@ -7,6 +7,12 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    groups:
+      # The init, autobuild and analyze steps of one CodeQL workflow must run
+      # the same action version, so they are bumped in a single pull request.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
 
   # Python package and dev-tool dependencies from pyproject.toml.
   - package-ecosystem: "pip"
