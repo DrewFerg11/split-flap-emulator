@@ -74,8 +74,21 @@ jobs:
             cmake -S . -B build/reusable -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DSFEMU_MODULE_FIRMWARE_DIR=/workspace/firmware-src/firmware \
               -DSFEMU_CONTROLLER_FIRMWARE_DIR=/workspace/firmware-src/firmware
-            if [ ! -f firmware-src/firmware/controller/lib/sfctl/src/bench.h ]; then
-              echo "::error::This firmware revision has no cooperative controller entry point, so the native wall cannot be built."
+            # The native wall needs two seams: the controller entry point and the
+            # module hardware seam. CMake registers its targets only when both
+            # exist, so check them here to fail with a readable message.
+            missing=""
+            for seam in \
+              "controller/lib/sfctl/src/bench.h|the cooperative controller entry point" \
+              "module/include/hw.h|the module hardware seam (module/include/hw.h)" \
+              "module/src/node.cpp|the module hardware seam (module/src/node.cpp)" \
+              "shared/sfbus.h|the module hardware seam (shared/sfbus.h)"; do
+              if [ ! -f "firmware-src/firmware/${seam%%|*}" ]; then
+                missing="${missing} ${seam##*|};"
+              fi
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::This firmware revision lacks:${missing} so the native wall cannot be built."
               exit 1
             fi
             cmake --build build/reusable --target sfemu-native-wall sfemu-module

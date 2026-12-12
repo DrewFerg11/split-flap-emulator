@@ -10,10 +10,12 @@ on: pull_request
 
 jobs:
   emulator:
-    uses: DrewFerg11/split-flap-emulator/.github/workflows/reusable-native.yml@v0.1.0
+    # Replace <commit-sha> with a commit of this repository that contains the
+    # workflow (see "Pin a version"), and use the same value for emulator-ref.
+    uses: DrewFerg11/split-flap-emulator/.github/workflows/reusable-native.yml@<commit-sha>
     with:
       firmware-ref: ${{ github.event.pull_request.head.sha }}
-      emulator-ref: v0.1.0
+      emulator-ref: <commit-sha>
 ```
 
 ## Inputs
@@ -37,14 +39,16 @@ It checks out the emulator and the firmware, builds the native controller,
 wall and module executables in the development container, and runs the native
 scenario tests (`tests/test_cli_native.py`) against that firmware.
 
-The job fails, rather than skipping, when the firmware revision has no
-cooperative controller entry point: a pull request must not pass because
-nothing could be checked.
+The job fails, rather than skipping, when the firmware revision lacks either
+seam the native wall needs: the cooperative controller entry point or the
+module hardware seam. The error names what is missing. A pull request must not
+pass because nothing could be checked.
 
 ## Pin a version
 
-Reference the workflow by a release tag or a commit SHA and update it
-deliberately. The scenarios and tools come from `emulator-ref`, so a moving
+Reference the workflow by a commit SHA, or by a release tag once one is cut
+(this repository has no release yet, so a tag in the example would not
+resolve), and update it deliberately. The scenarios and tools come from `emulator-ref`, so a moving
 `main` would change results without a change in the firmware repository.
 
 ## Trying a call
