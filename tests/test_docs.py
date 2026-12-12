@@ -50,6 +50,22 @@ def test_broken_links_and_anchors_are_reported(tmp_path):
     ]
 
 
+def test_same_page_anchor_links_keep_their_fragment(tmp_path):
+    pages = site(
+        tmp_path,
+        **{
+            "a.md": "# A\n\n## There\n\n[self](#there) [other](sub/b.md#here)\n",
+            "sub__b.md": "# B\n\n## Here\n\n[back](../a.md#there)\n",
+        },
+    )
+    out = tmp_path / "out"
+    assert build_docs.build(tmp_path, out, pages) == []
+    first = (out / "a.html").read_text(encoding="utf-8")
+    assert '<a href="#there">self</a>' in first
+    assert '<a href="b.html#here">other</a>' in first
+    assert '<a href="a.html#there">back</a>' in (out / "b.html").read_text(encoding="utf-8")
+
+
 def test_a_missing_page_source_is_reported(tmp_path):
     pages = site(tmp_path, **{"a.md": "# A\n"})
     assert build_docs.build(tmp_path, tmp_path / "out", pages) == [
