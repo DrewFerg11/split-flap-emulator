@@ -3,7 +3,15 @@ from textwrap import dedent
 
 import pytest
 
-from split_flap_emulator.scenario import Drum, Executor, ScenarioError, ScenarioFailure, load
+from split_flap_emulator.qemu_console import ModelTransport
+from split_flap_emulator.scenario import (
+    BackendError,
+    Drum,
+    Executor,
+    ScenarioError,
+    ScenarioFailure,
+    load,
+)
 
 
 def write_scenario(tmp_path, steps, **defaults):
@@ -35,8 +43,10 @@ class Wall:
         self.calls.append(("drum", module))
         return Drum(self.position, 52)
 
-    def schedule_fault(self, module, kind, at_ms, timeout_s):
-        self.calls.append(("fault", module, kind, at_ms))
+    def schedule_fault(self, module, kind, at_ms, timeout_s, duration_ms=None):
+        self.calls.append(
+            ("fault", module, kind, at_ms) + (() if duration_ms is None else (duration_ms,))
+        )
 
     def set_bus_noise(self, seed, drop_ppm, duplicate_ppm, bit_flip_ppm, timeout_s):
         self.calls.append(("noise", seed, drop_ppm, duplicate_ppm, bit_flip_ppm))
@@ -68,6 +78,24 @@ def test_executes_actions_in_order(tmp_path):
         ("advance", 400),
         ("settled", 45),
         ("drum", 1),
+    ]
+
+
+def test_power_faults_carry_a_duration(tmp_path):
+    path = write_scenario(
+        tmp_path,
+        """
+        - inject_fault: {module: 2, kind: power_loss, at_ms: 100, duration_ms: 250}
+        - inject_fault: {module: 3, kind: brownout, at_ms: 400}
+        - inject_fault: {module: 1, kind: brownout, at_ms: 500, duration_ms: 4}
+        """,
+    )
+    wall = Wall()
+    Executor(wall).run(load(path))
+    assert wall.calls == [
+        ("fault", 2, "power_loss", 100, 250),
+        ("fault", 3, "brownout", 400, 10),
+        ("fault", 1, "brownout", 500, 4),
     ]
 
 
@@ -105,6 +133,22 @@ def test_wait_for_all_reports_only_missing_lines(tmp_path):
         ("- wait_settled: 0", "steps[1].wait_settled"),
         ("- assert_flap: {module: 1, flap: 0, tolerance_flaps: .nan}", "tolerance_flaps"),
         ("- inject_fault: {module: 0, kind: jam, at_ms: 0}", "steps[1].inject_fault.module"),
+        (
+            "- inject_fault: {module: 1, kind: power_loss, at_ms: 5}",
+            "power_loss needs duration_ms",
+        ),
+        (
+            "- inject_fault: {module: 1, kind: brownout, at_ms: 5, duration_ms: 0}",
+            "steps[1].inject_fault.duration_ms",
+        ),
+        (
+            "- inject_fault: {module: 1, kind: power_loss, at_ms: 5, duration_ms: 600001}",
+            "duration_ms: expected an integer <= 600000",
+        ),
+        (
+            "- inject_fault: {module: 1, kind: reset, at_ms: 5, duration_ms: 20}",
+            "only power_loss and brownout take one",
+        ),
         ("- set_bus_noise: {drop_ppm: 10}", "missing seed"),
         ("- set_bus_noise: {seed: 4294967296}", "steps[1].set_bus_noise.seed"),
         (
@@ -119,3 +163,38 @@ def test_invalid_steps_name_the_field(tmp_path, steps, message):
     with pytest.raises(ScenarioError) as err:
         load(write_scenario(tmp_path, steps))
     assert message in str(err.value)
+
+
+class ControlSocket:
+    def __init__(self):
+        self.sent = []
+
+    def settimeout(self, _):
+        pass
+
+    def send(self, data):
+        self.sent.append(data.decode("ascii"))
+
+    def recv(self, _):
+        return b"ok"
+
+
+@pytest.mark.parametrize(
+    ("kind", "duration_ms", "command"),
+    [
+        ("reset", None, "reset 2 5000000000"),
+        ("power_loss", 250, "power 2 5000000000 250000000"),
+        ("brownout", 10, "power 2 5000000000 10000000"),
+        ("motor_jam", None, "fault 2 5000000000 motor_jam"),
+    ],
+)
+def test_transport_sends_faults_on_the_control_channel(kind, duration_ms, command):
+    control = ControlSocket()
+    transport = ModelTransport(None, control)
+    transport.schedule_fault(2, kind, 5000, 1.0, duration_ms=duration_ms)
+    assert control.sent == [command]
+
+
+def test_transport_refuses_a_power_fault_without_a_duration():
+    with pytest.raises(BackendError, match="needs a duration"):
+        ModelTransport(None, ControlSocket()).schedule_fault(1, "power_loss", 5, 1.0)

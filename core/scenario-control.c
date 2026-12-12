@@ -9,10 +9,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+/* Longest supply loss a scenario may schedule: ten virtual minutes. */
+#define SFEMU_MAX_POWER_LOSS_NS INT64_C(600000000000)
+
 struct sfemu_scheduled_module_event {
   vclock_time_t at;
   size_t index;
-  int fault; /* zero means a firmware reset */
+  int fault;          /* zero means a firmware reset or, with dark, a power cycle */
+  vclock_time_t dark; /* nonzero: the module is unpowered this long */
   struct sfemu_scheduled_module_event *next;
 };
 
@@ -46,8 +50,9 @@ int sfemu_scenario_advance(sfemu_scenario_control *control, sfemu_world *world, 
     control->pending = reset->next;
     int status = sfemu_world_advance(world, reset->at);
     if (status == 0)
-      status = reset->fault ? sfemu_world_fault_module(world, reset->index, reset->fault)
-                            : sfemu_world_reset_module(world, reset->index, 5000);
+      status = reset->fault
+                   ? sfemu_world_fault_module(world, reset->index, reset->fault)
+                   : sfemu_world_power_cycle_module(world, reset->index, reset->dark, 5000);
     free(reset);
     if (status != 0)
       return -1;
@@ -79,6 +84,7 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
   char extra;
   char fault_name[32];
   int fault = 0;
+  int64_t dark = 0;
   uint64_t seed;
   sfemu_bus_noise noise;
   int length;
@@ -104,6 +110,9 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
     else
       length = snprintf(reply, sizeof reply, "ok");
   } else if ((sscanf(request, "reset %u %" SCNd64 " %c", &module, &at, &extra) == 2 ||
+              (sscanf(request, "power %u %" SCNd64 " %" SCNd64 " %c", &module, &at, &dark,
+                      &extra) == 3 &&
+               dark > 0 && dark <= SFEMU_MAX_POWER_LOSS_NS) ||
               (sscanf(request, "fault %u %" SCNd64 " %31s %c", &module, &at, fault_name, &extra) ==
                    3 &&
                (fault = fault_from_name(fault_name)) > 0)) &&
@@ -116,10 +125,14 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
       while (*next != NULL && (*next)->at <= at)
         next = &(*next)->next;
       *reset = (struct sfemu_scheduled_module_event){
-          .at = at, .index = module - 1, .fault = fault, .next = *next};
+          .at = at, .index = module - 1, .fault = fault, .dark = dark, .next = *next};
       *next = reset;
       length = snprintf(reply, sizeof reply, "ok");
     }
+  } else if (strncmp(request, "power ", 6) == 0) {
+    length = snprintf(reply, sizeof reply,
+                      "error power needs a known module, a time in the future and a duration "
+                      "above zero within the limit");
   } else {
     length = snprintf(reply, sizeof reply, "error unknown module, invalid command or time in past");
   }

@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from split_flap_emulator import buildinfo, scenario
+from split_flap_emulator import buildinfo, scenario, viewer
 from split_flap_emulator.hardware import load as load_wall
+from split_flap_emulator.panel import Panel
 from split_flap_emulator.qemu_console import launch_native, launch_scenario, native_programs
 
 
@@ -30,6 +31,42 @@ def _module_count(hardware: Path) -> int:
     return len(data["modules"])
 
 
+def _observer(transport, module_count: int, timeout_s: float, panel: Panel | None):
+    """Sample every drum after each step, then hand the step to the panel.
+
+    A module that has not reported yet (no flaps) leaves its sample out, and a
+    transport that cannot be read leaves the whole sample out, with the reason
+    added to the step's console lines so a run that stopped sampling says why.
+    The run itself is never failed by its own instrumentation. A step that did
+    not pass is not sampled: its failure is reported at once instead of after
+    one wait per module on a transport that may already be stalled.
+    """
+
+    def observe(event: dict) -> None:
+        drums = []
+        if event.get("status") == "passed":
+            try:
+                for module in range(1, module_count + 1):
+                    seen = transport.observe(min(timeout_s, 5.0), module)
+                    if seen.flaps:
+                        drums.append(
+                            {
+                                "module": module,
+                                "flaps": seen.flaps,
+                                "position_flaps": seen.microflaps / 1_000_000,
+                            }
+                        )
+            except (scenario.BackendError, scenario.ScenarioFailure, OSError) as exc:
+                drums = []
+                event.setdefault("console", []).append(f"[sfemu] drum sampling failed: {exc}")
+        if drums:
+            event["drums"] = drums
+        if panel is not None:
+            panel.publish(event)
+
+    return observe
+
+
 def run_case(
     source: Path,
     hardware: Path,
@@ -39,6 +76,7 @@ def run_case(
     mode: str,
     speed: str,
     seed: int | None,
+    panel: Panel | None = None,
 ) -> tuple[int, str | None]:
     """Use a private runtime directory and save artifacts on assertion failure."""
     if mode == "native":
@@ -78,7 +116,9 @@ def run_case(
                 seed,
                 realtime=speed == "realtime",
             ) as transport:
-                executor = scenario.Executor(transport)
+                executor = scenario.Executor(
+                    transport, observer=_observer(transport, module_count, case.timeout_s, panel)
+                )
                 events = executor.events
                 executor.run(case)
                 for module in range(1, module_count + 1):
@@ -103,6 +143,8 @@ def run_case(
     _write_json(output, "state.json", state)
     _write_json(output, "timeline.json", {"schema": 1, "events": events})
     _write_json(output, "report.json", report)
+    if panel is not None:
+        panel.finish(report, state)
     lines = transport.console.output if transport is not None else []
     (output / "console.log").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     summary = [
@@ -117,4 +159,5 @@ def run_case(
             ["", "## Failure details", "", *[f"    {s}" for s in report["error"].splitlines()]]
         )
     (output / "report.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    viewer.write_replay(output)
     return status, report["error"]

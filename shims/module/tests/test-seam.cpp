@@ -483,6 +483,125 @@ static void test_a_reset_keeps_the_physical_state(void) {
   TEST_CHECK(hw::encRaw() > 0);
 }
 
+/* Reset a spinning, driving module and return what the next instance
+ * continues from, with the dark time the reset asked for. */
+static sfemu_seam::Resume reset_a_spinning_module(int64_t dark_ns) {
+  FakeLink link;
+  boot(link, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, 50 * MS);
+  hw::encInit();
+  drive_forward(100);
+  hw::delayMicroseconds(40000);
+  link.script.push_back({Wake::Reset, dark_ns});
+  try {
+    /* Runs into the end of the grant, where the RESET is waiting. */
+    hw::delayMicroseconds(20000);
+  } catch (const std::runtime_error &) {
+  }
+  sfemu_seam::Resume resume;
+  sfemu_seam::snapshot(&resume);
+  return resume;
+}
+
+static void test_a_reset_carries_its_dark_time_to_the_next_instance(void) {
+  TEST_CHECK(reset_a_spinning_module(0).dark_ns == 0);
+  TEST_CHECK(reset_a_spinning_module(7 * MS).dark_ns == 7 * MS);
+}
+
+static void test_a_first_boot_has_no_power_up(void) {
+  FakeLink link;
+  boot(link);
+  link.reports.clear();
+  sfemu_seam::power_up();
+  TEST_CHECK(link.reports.empty());
+  TEST_CHECK(sfemu_seam::now_ns() == 0);
+}
+
+static void test_a_reset_releases_the_pins_a_dead_instance_held(void) {
+  sfemu_seam::Resume resume = reset_a_spinning_module(0);
+  TEST_CHECK(resume.module.motor.mode == SFEMU_MOTOR_DRIVE);
+  FakeLink next;
+  sfemu_seam::configure(plain_truth(), &next, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, &resume);
+  next.grant(1000 * MS);
+  sfemu_seam::power_up();
+  /* The motor stops driving at once and coasts on its momentum; the bus
+   * driver and ENUM_OUT the dead instance may have held are let go. */
+  TEST_CHECK(sfemu_seam::model().motor.mode != SFEMU_MOTOR_DRIVE);
+  TEST_CHECK(sfemu_seam::model().motor.speed_rad_s > 0.0);
+  TEST_CHECK(next.of_kind(SFEMU_REPORT_BUS_DRIVER).size() == 1);
+  TEST_CHECK(next.of_kind(SFEMU_REPORT_BUS_DRIVER)[0].record.value == 0);
+  TEST_CHECK(next.of_kind(SFEMU_REPORT_ENUM_OUT).size() == 1);
+  TEST_CHECK(next.of_kind(SFEMU_REPORT_ENUM_OUT)[0].record.value == 0);
+  /* Without a dark time the firmware starts at local time zero. */
+  TEST_CHECK(sfemu_seam::now_ns() == 0);
+}
+
+static void test_a_power_loss_keeps_the_module_dark_until_it_ends(void) {
+  sfemu_seam::Resume resume = reset_a_spinning_module(5 * MS);
+  const int32_t count_before = sfemu_drum_encoder_count(&resume.module.drum);
+  FakeLink next;
+  sfemu_seam::configure(plain_truth(), &next, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, &resume);
+  next.grant(1000 * MS);
+  bus_init(250000);
+  /* A byte and an ENUM_IN edge arrive while the supply is down. */
+  push_byte(1 * MS, 0xa5);
+  sfemu_record level = {SFEMU_INPUT_ENUM_IN, 1, 0};
+  sfemu_seam::push_input(2 * MS, level);
+  sfemu_seam::power_up();
+
+  TEST_CHECK(sfemu_seam::now_ns() == 5 * MS);
+  /* The drum coasted on through the outage. */
+  TEST_CHECK(sfemu_drum_encoder_count(&sfemu_seam::model().drum) > count_before);
+  /* The byte was never heard; the wire level was still tracked. */
+  TEST_CHECK(bus_read() == -1);
+  TEST_CHECK(hw::enumIn());
+  TEST_CHECK(sfemu_seam::stats().hall_edges == 0);
+  /* Nothing but the pin releases was reported while dark. */
+  TEST_CHECK(next.reports.size() == 2);
+}
+
+/* The drum's encoder count after an outage of `dark_ns`, with a motor jam due
+ * at `jam_at` (none when negative). */
+static int32_t count_after_outage(int64_t dark_ns, int64_t jam_at, bool *jammed) {
+  sfemu_seam::Resume resume = reset_a_spinning_module(dark_ns);
+  FakeLink next;
+  sfemu_seam::configure(plain_truth(), &next, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, &resume);
+  next.grant(1000 * MS);
+  if (jam_at >= 0) {
+    sfemu_record jam = {SFEMU_INPUT_MODULE_FAULT, SFEMU_FAULT_MOTOR_JAM, 0};
+    sfemu_seam::push_input(jam_at, jam);
+  }
+  sfemu_seam::power_up();
+  *jammed = sfemu_seam::model().jammed;
+  return sfemu_drum_encoder_count(&sfemu_seam::model().drum);
+}
+
+static void test_a_fault_due_inside_a_power_loss_strikes_during_it(void) {
+  bool jammed_with = false, jammed_without = false;
+  const int32_t with_jam = count_after_outage(5 * MS, 2 * MS, &jammed_with);
+  const int32_t without = count_after_outage(5 * MS, -1, &jammed_without);
+  /* The jam takes hold at its own time while the module is still dark, so the
+   * drum stops there instead of coasting on to the end of the outage. */
+  TEST_CHECK(jammed_with);
+  TEST_CHECK(!jammed_without);
+  TEST_CHECK(with_jam < without);
+  /* A jam due after the outage is not applied before the module is back. */
+  bool jammed_late = true;
+  count_after_outage(5 * MS, 8 * MS, &jammed_late);
+  TEST_CHECK(!jammed_late);
+}
+
+static void test_a_power_loss_ends_on_a_grant_boundary_without_overshoot(void) {
+  sfemu_seam::Resume resume = reset_a_spinning_module(1234567);
+  FakeLink next;
+  sfemu_seam::configure(plain_truth(), &next, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, &resume);
+  /* Grants smaller than the dark time: power_up waits for each in turn. */
+  for (int i = 1; i <= 3; i++)
+    next.grant(i * 500 * US);
+  sfemu_seam::power_up();
+  TEST_CHECK(sfemu_seam::now_ns() == 1234567);
+  TEST_CHECK(next.acks.size() == 2 && next.acks[0] == 500 * US && next.acks[1] == 1000 * US);
+}
+
 /* The same script twice gives the same reports, byte for byte. */
 static std::vector<Report> scripted_run() {
   FakeLink link;
@@ -539,5 +658,16 @@ TEST_LIST = {
     {"firmware calls never change the true values",
      test_firmware_calls_never_change_the_true_values},
     {"a reset keeps the physical state", test_a_reset_keeps_the_physical_state},
+    {"a reset carries its dark time to the next instance",
+     test_a_reset_carries_its_dark_time_to_the_next_instance},
+    {"a first boot has no power-up", test_a_first_boot_has_no_power_up},
+    {"a reset releases the pins a dead instance held",
+     test_a_reset_releases_the_pins_a_dead_instance_held},
+    {"a power loss keeps the module dark until it ends",
+     test_a_power_loss_keeps_the_module_dark_until_it_ends},
+    {"a power loss ends exactly when its dark time does",
+     test_a_power_loss_ends_on_a_grant_boundary_without_overshoot},
     {"a script replays identically", test_a_script_replays_identically},
+    {"a fault due inside a power loss strikes during it",
+     test_a_fault_due_inside_a_power_loss_strikes_during_it},
     {NULL, NULL}};

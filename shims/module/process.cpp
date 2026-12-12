@@ -82,7 +82,7 @@ public:
       case SFEMU_MSG_ADVANCE:
         return {sfemu_seam::Wake::Advance, message.time_ns};
       case SFEMU_MSG_RESET:
-        return {sfemu_seam::Wake::Reset, 0};
+        return {sfemu_seam::Wake::Reset, message.time_ns};
       case SFEMU_MSG_SHUTDOWN:
         return {sfemu_seam::Wake::Shutdown, 0};
       default:
@@ -227,12 +227,20 @@ int main(int argc, char *argv[]) {
   const bool resumed = read_resume(&resume);
   sfemu_seam::configure(truth, &link, physics_step_ns, resumed ? &resume : nullptr);
 
+  /* GREET comes before power_up() on purpose. It marks the start of this
+   * instance's local time, and the dark window is spent in that time, so
+   * the hub's boot instant is the start of the outage, as the instance sees
+   * it. It is also what ends the hub's wait in sfemu_hub_power_cycle_client:
+   * that call blocks while the world cannot advance, so a GREET held back
+   * until the supply returns would never arrive. The state the hub holds is
+   * refreshed by the first acknowledgement inside the dark window. */
   uint8_t greet[SFEMU_PROTOCOL_UID_SIZE] = {0};
   memcpy(greet, truth.uid, SFEMU_UID_BYTES);
   if (sfemu_client_send(SFEMU_HUB_FD, SFEMU_MSG_GREET, 0, greet, sizeof(greet)) != 0) {
     return 3;
   }
 
+  sfemu_seam::power_up();
   setup();
   for (;;) {
     sfemu_seam::gate();

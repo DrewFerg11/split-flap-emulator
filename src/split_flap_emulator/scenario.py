@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -11,6 +12,12 @@ from typing import Protocol
 import yaml
 
 from split_flap_emulator.yamlio import UniqueKeyLoader
+
+# Faults that cut a module's supply for a while and then restore it. A brownout
+# is the short kind: the supply sags below the reset threshold and recovers.
+POWER_FAULT_KINDS = {"power_loss", "brownout"}
+BROWNOUT_DEFAULT_MS = 10
+MAX_POWER_LOSS_MS = 600_000
 
 
 class ScenarioError(ValueError):
@@ -47,8 +54,13 @@ class Transport(Protocol):
 
     def drum(self, module: int, timeout_s: float) -> Drum: ...
 
-    def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
-        """Schedule a fault at an absolute time on the simulated clock."""
+    def schedule_fault(
+        self, module: int, kind: str, at_ms: int, timeout_s: float, duration_ms: int | None = None
+    ) -> None:
+        """Schedule a fault at an absolute time on the simulated clock.
+
+        duration_ms is how long the supply stays down for the power faults.
+        """
 
     def set_bus_noise(
         self, seed: int, drop_ppm: int, duplicate_ppm: int, bit_flip_ppm: int, timeout_s: float
@@ -134,15 +146,26 @@ def _step(raw, path: str) -> Step:
                 )
             return Step(action, args)
         case "inject_fault":
-            data = _mapping(value, path, {"module", "kind", "at_ms"})
-            return Step(
-                action,
-                {
-                    "module": _integer(data["module"], f"{path}.module", 1),
-                    "kind": _text(data["kind"], f"{path}.kind"),
-                    "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
-                },
-            )
+            data = _mapping(value, path, {"module", "kind", "at_ms"}, {"duration_ms"})
+            args = {
+                "module": _integer(data["module"], f"{path}.module", 1),
+                "kind": _text(data["kind"], f"{path}.kind"),
+                "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
+            }
+            if args["kind"] in POWER_FAULT_KINDS:
+                if "duration_ms" not in data and args["kind"] == "power_loss":
+                    raise ScenarioError(f"{path}: power_loss needs duration_ms")
+                duration = _integer(
+                    data.get("duration_ms", BROWNOUT_DEFAULT_MS), f"{path}.duration_ms", 1
+                )
+                if duration > MAX_POWER_LOSS_MS:
+                    raise ScenarioError(
+                        f"{path}.duration_ms: expected an integer <= {MAX_POWER_LOSS_MS}"
+                    )
+                args["duration_ms"] = duration
+            elif "duration_ms" in data:
+                raise ScenarioError(f"{path}.duration_ms: only power_loss and brownout take one")
+            return Step(action, args)
         case "set_bus_noise":
             rates = {"drop_ppm", "duplicate_ppm", "bit_flip_ppm"}
             data = _mapping(value, path, {"seed"}, rates)
@@ -186,13 +209,33 @@ def load(path: Path) -> Scenario:
         raise ScenarioError(f"{path}: {exc}") from exc
 
 
+def _detail(step: Step) -> str:
+    """The step's argument as short text, for timelines and the panel."""
+    value = step.value
+    if value is None or (step.action == "wait_settled" and value == 0):
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {item}" for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return ", ".join(map(str, value))
+    return str(value)
+
+
 class Executor:
     """Execute a scenario, retaining ordered console lines for diagnostics and reports."""
 
-    def __init__(self, transport: Transport):
+    def __init__(self, transport: Transport, observer: Callable[[dict], None] | None = None):
+        """Call observer with each step's event once the step has ended.
+
+        The event then carries the console lines the step consumed, and the
+        observer may add to it (the runner adds drum samples).
+        """
         self.transport = transport
         self.transcript: list[str] = []
         self.events: list[dict] = []
+        self.observer = observer
         self._command_start = 0
 
     def _wait_for(self, matches: tuple[str, ...], timeout: float) -> None:
@@ -232,8 +275,14 @@ class Executor:
     def run(self, scenario: Scenario) -> None:
         started = monotonic()
         for index, step in enumerate(scenario.steps, 1):
-            event = {"step": index, "action": step.action, "started_s": monotonic() - started}
+            event = {
+                "step": index,
+                "action": step.action,
+                "detail": _detail(step),
+                "started_s": monotonic() - started,
+            }
             self.events.append(event)
+            consumed = len(self.transcript)
             try:
                 value = step.value
                 match step.action:
@@ -270,3 +319,6 @@ class Executor:
                 event["status"] = "passed"
             finally:
                 event["ended_s"] = monotonic() - started
+                event["console"] = self.transcript[consumed:]
+                if self.observer is not None:
+                    self.observer(event)

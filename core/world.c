@@ -302,6 +302,13 @@ int sfemu_world_reset_module(sfemu_world *world, size_t index, int timeout_ms) {
   return sfemu_hub_reset_client(&world->hub, index, timeout_ms);
 }
 
+int sfemu_world_power_cycle_module(sfemu_world *world, size_t index, vclock_time_t dark_ns,
+                                   int timeout_ms) {
+  if (!world->started || world->failed || index >= world->module_count)
+    return -1;
+  return sfemu_hub_power_cycle_client(&world->hub, index, dark_ns, timeout_ms);
+}
+
 int sfemu_world_fault_module(sfemu_world *world, size_t index, sfemu_module_fault fault) {
   if (!world->started || world->failed || index >= world->module_count)
     return -1;
