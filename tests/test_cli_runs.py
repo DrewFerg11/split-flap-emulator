@@ -85,8 +85,40 @@ def test_run_writes_artifacts(monkeypatch, inputs, line, exit_code, result):
     assert f"**{result}**" in (output / "report.md").read_text()
     assert step["detail"] == "done"
     assert step["console"] == [line]
-    assert step["drums"] == [{"module": 1, "flaps": 52, "position_flaps": 1.125}]
+    if exit_code == 0:
+        assert step["drums"] == [{"module": 1, "flaps": 52, "position_flaps": 1.125}]
+    else:
+        assert "drums" not in step
     assert report["scenario"] in (output / "replay.html").read_text()
+
+
+def test_observer_skips_failed_steps_and_reports_sampling_errors():
+    calls = []
+
+    class Transport:
+        def observe(self, timeout, module):
+            calls.append((timeout, module))
+            return Observation(500, 100, 52, 1_125_000, 1)
+
+    observe = runs._observer(Transport(), 2, 30.0, None)
+    failed = {"status": "failed", "console": ["lines"]}
+    observe(failed)
+    assert calls == [] and "drums" not in failed
+
+    passed = {"status": "passed"}
+    observe(passed)
+    assert calls == [(5.0, 1), (5.0, 2)]
+    assert [drum["module"] for drum in passed["drums"]] == [1, 2]
+
+    class Broken:
+        def observe(self, timeout, module):
+            raise OSError("socket closed")
+
+    broken = {"status": "passed", "console": ["earlier"]}
+    runs._observer(Broken(), 2, 30.0, None)(broken)
+    assert "drums" not in broken
+    assert broken["console"][0] == "earlier"
+    assert broken["console"][-1] == "[sfemu] drum sampling failed: socket closed"
 
 
 def test_run_serves_the_panel_and_closes_it(monkeypatch, inputs):

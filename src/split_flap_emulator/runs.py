@@ -35,25 +35,30 @@ def _observer(transport, module_count: int, timeout_s: float, panel: Panel | Non
     """Sample every drum after each step, then hand the step to the panel.
 
     A module that has not reported yet (no flaps) leaves its sample out, and a
-    transport that cannot be read leaves the whole sample out; the run itself
-    is never failed by its own instrumentation.
+    transport that cannot be read leaves the whole sample out, with the reason
+    added to the step's console lines so a run that stopped sampling says why.
+    The run itself is never failed by its own instrumentation. A step that did
+    not pass is not sampled: its failure is reported at once instead of after
+    one wait per module on a transport that may already be stalled.
     """
 
     def observe(event: dict) -> None:
         drums = []
-        try:
-            for module in range(1, module_count + 1):
-                seen = transport.observe(min(timeout_s, 5.0), module)
-                if seen.flaps:
-                    drums.append(
-                        {
-                            "module": module,
-                            "flaps": seen.flaps,
-                            "position_flaps": seen.microflaps / 1_000_000,
-                        }
-                    )
-        except (scenario.BackendError, scenario.ScenarioFailure, OSError):
-            drums = []
+        if event.get("status") == "passed":
+            try:
+                for module in range(1, module_count + 1):
+                    seen = transport.observe(min(timeout_s, 5.0), module)
+                    if seen.flaps:
+                        drums.append(
+                            {
+                                "module": module,
+                                "flaps": seen.flaps,
+                                "position_flaps": seen.microflaps / 1_000_000,
+                            }
+                        )
+            except (scenario.BackendError, scenario.ScenarioFailure, OSError) as exc:
+                drums = []
+                event.setdefault("console", []).append(f"[sfemu] drum sampling failed: {exc}")
         if drums:
             event["drums"] = drums
         if panel is not None:
