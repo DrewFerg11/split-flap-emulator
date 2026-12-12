@@ -1,0 +1,28 @@
+# A scratch caller for the reusable native workflow: run it by hand to check
+# that a call from another workflow works end to end.
+name: CI / Reusable Self-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      firmware-ref:
+        description: Firmware commit, branch or tag to test.
+        type: string
+        default: main
+      emulator-ref:
+        description: >-
+          Emulator revision supplying scenarios and tools. Give the commit under
+          test (the dispatched branch's head) while a change to the workflow is
+          still on a branch.
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  call:
+    uses: ./.github/workflows/reusable-native.yml
+    with:
+      firmware-ref: ${{ inputs.firmware-ref }}
+      emulator-ref: ${{ inputs.emulator-ref }}
