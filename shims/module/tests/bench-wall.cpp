@@ -8,12 +8,18 @@
  *   - idle: the bus is quiet and virtual time simply advances;
  *   - active: the controller sends a discover or unassign frame every 20
  *     virtual milliseconds, so the narrow window and the bus model work.
- * Speed is virtual seconds per host second. Peak memory is the parent's peak
- * plus the largest module process's peak for each module (the modules are
- * identical, so this is a close upper estimate). Stability is the two runs
- * giving identical world and bus counters. It prints one JSON line and exits
- * nonzero when a given floor or ceiling is missed or the runs differ. */
+ * Speed is virtual seconds per host second. Stability is the two runs giving
+ * identical world and bus counters.
+ *
+ * Peak memory is a separate estimate for the whole wall, not a per-row figure:
+ * the parent's peak plus the largest module process's peak counted once for
+ * each module (the modules are identical, so this is a close upper estimate).
+ *
+ * It prints one JSON line and exits 1 when a given floor or ceiling is missed
+ * or the runs differ, and 2 for a bad option or a failure to run. Each option
+ * takes a number above zero. */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -72,10 +79,22 @@ std::string hardware(size_t modules) {
   return text + "]}";
 }
 
+/* The hardware file of one run, removed when the run ends, including when a
+ * failed check throws out of it. */
+struct ConfigFile {
+  char path[sizeof("/tmp/sfemu-bench-XXXXXX")] = "/tmp/sfemu-bench-XXXXXX";
+  bool created = false;
+  ~ConfigFile() {
+    if (created)
+      unlink(path);
+  }
+};
+
 Result run(size_t modules, const char *module_path) {
-  char config_path[] = "/tmp/sfemu-bench-XXXXXX";
-  const int fd = mkstemp(config_path);
+  ConfigFile config;
+  const int fd = mkstemp(config.path);
   REQUIRE(fd >= 0);
+  config.created = true;
   const std::string json = hardware(modules);
   REQUIRE(write(fd, json.data(), json.size()) == (ssize_t)json.size());
   close(fd);
@@ -94,7 +113,7 @@ Result run(size_t modules, const char *module_path) {
     const std::string index = std::to_string(i);
     char program[512];
     snprintf(program, sizeof(program), "%s", module_path);
-    char *argv[] = {program, config_path, (char *)index.c_str(), (char *)seed.c_str(), nullptr};
+    char *argv[] = {program, config.path, (char *)index.c_str(), (char *)seed.c_str(), nullptr};
     REQUIRE(sfemu_world_add_module(&world, index.c_str(), program, argv) == (int)i);
   }
   REQUIRE(sfemu_world_start(&world, 60000) == 0);
@@ -141,7 +160,6 @@ Result run(size_t modules, const char *module_path) {
   sfemu_world_free(&world);
   sfemu_enum_chain_free(&chain);
   sfemu_bus_free(&bus);
-  unlink(config_path);
   return result;
 }
 
@@ -153,14 +171,35 @@ double peak_rss_mb(size_t modules) {
   return ((double)self.ru_maxrss + (double)children.ru_maxrss * (double)modules) / 1024.0;
 }
 
+/* A finite number above zero, with the whole text consumed. A floor or ceiling
+ * that parsed as zero would silently turn its check off, so nothing else is
+ * accepted. */
+bool parse_positive(const char *text, double *value) {
+  char *end = nullptr;
+  errno = 0;
+  const double parsed = strtod(text, &end);
+  if (end == text || *end != '\0' || errno == ERANGE || !std::isfinite(parsed) || parsed <= 0)
+    return false;
+  *value = parsed;
+  return true;
+}
+
 } /* namespace */
 
 int main(int argc, char **argv) {
   size_t modules = 63;
   double min_idle = 0, min_active = 0, max_rss = 0;
-  for (int i = 1; i + 1 < argc; i += 2) {
-    const double value = atof(argv[i + 1]);
-    if (strcmp(argv[i], "--modules") == 0 && value >= 3) {
+  for (int i = 1; i < argc; i += 2) {
+    double value = 0;
+    if (i + 1 >= argc || !parse_positive(argv[i + 1], &value)) {
+      fprintf(stderr, "bench-wall: %s needs a number above zero\n", argv[i]);
+      return 2;
+    }
+    if (strcmp(argv[i], "--modules") == 0) {
+      if (value < 3) {
+        fprintf(stderr, "bench-wall: --modules needs at least 3\n");
+        return 2;
+      }
       modules = (size_t)value / 3 * 3;
     } else if (strcmp(argv[i], "--min-idle-speed") == 0) {
       min_idle = value;
