@@ -13,7 +13,8 @@ find faults that live there.
 - **Real-time pacing:** `--speed realtime` aligns virtual time to the host
   clock but can fall behind when the model or guest is busy.
 - **QEMU mode** runs the ESP32 controller build only, with a few modules. The
-  [QEMU guide](../../qemu/README.md) lists its known limits.
+  [QEMU guide](../../qemu/README.md) lists its known limits, and
+  [what QEMU mode can and cannot check](../qemu-limits.md) summarises them.
 - **Native mode** needs a firmware revision with the cooperative controller
   entry point; at a pin without it, native runs report that the controller is
   unavailable.
