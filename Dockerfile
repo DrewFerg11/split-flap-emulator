@@ -22,7 +22,7 @@ COPY src ./src
 # The checkout has no tags in the build context, so the version is given.
 ARG VERSION=0.0.0+container
 RUN python3 -m venv /venv \
-    && SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION} /venv/bin/pip wheel --no-deps -w /wheels .
+    && SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION} /venv/bin/pip wheel -w /wheels .
 
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
@@ -36,8 +36,8 @@ RUN apt-get update \
     && useradd --create-home --uid 1000 sfemu
 COPY --from=wheel /wheels /wheels
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --no-deps /wheels/*.whl \
-    && /opt/venv/bin/pip install --no-cache-dir "PyYAML>=6.0.2,<7" \
+    && /opt/venv/bin/pip install --no-cache-dir --no-index --find-links /wheels \
+        /wheels/split_flap_emulator-*.whl \
     && rm -rf /wheels
 # Sources the run-time build compiles, plus the checked-in examples.
 WORKDIR /opt/sfemu
