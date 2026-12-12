@@ -76,3 +76,27 @@ jobs:
             /tmp/native-wall/bin/python tools/build_info.py --fetch /tmp/native-source.json --compiler gcc --out /tmp/native-identity.json
             SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
           '
+
+  # Performance and stability of a 21-row wall of real module processes
+  # (plan P10.4). The floors are loose on purpose: shared runners vary, so
+  # they catch an order-of-magnitude regression, not noise. The measured
+  # numbers and how the floors were chosen are in docs/performance.md.
+  performance:
+    name: performance (21-row wall)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build the benchmark and check it against the floors
+        run: |
+          bash tools/dev.sh bash -c '
+            set -euo pipefail
+            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/release --target bench-wall
+            build/release/shims/module/bench-wall --modules 63 \
+              --min-idle-speed 0.1 --min-active-speed 0.01 --max-rss-mb 600 | tee build/bench-wall.json
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-wall
+          path: build/bench-wall.json
