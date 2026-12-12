@@ -559,6 +559,37 @@ static void test_a_power_loss_keeps_the_module_dark_until_it_ends(void) {
   TEST_CHECK(next.reports.size() == 2);
 }
 
+/* The drum's encoder count after an outage of `dark_ns`, with a motor jam due
+ * at `jam_at` (none when negative). */
+static int32_t count_after_outage(int64_t dark_ns, int64_t jam_at, bool *jammed) {
+  sfemu_seam::Resume resume = reset_a_spinning_module(dark_ns);
+  FakeLink next;
+  sfemu_seam::configure(plain_truth(), &next, sfemu_seam::DEFAULT_PHYSICS_STEP_NS, &resume);
+  next.grant(1000 * MS);
+  if (jam_at >= 0) {
+    sfemu_record jam = {SFEMU_INPUT_MODULE_FAULT, SFEMU_FAULT_MOTOR_JAM, 0};
+    sfemu_seam::push_input(jam_at, jam);
+  }
+  sfemu_seam::power_up();
+  *jammed = sfemu_seam::model().jammed;
+  return sfemu_drum_encoder_count(&sfemu_seam::model().drum);
+}
+
+static void test_a_fault_due_inside_a_power_loss_strikes_during_it(void) {
+  bool jammed_with = false, jammed_without = false;
+  const int32_t with_jam = count_after_outage(5 * MS, 2 * MS, &jammed_with);
+  const int32_t without = count_after_outage(5 * MS, -1, &jammed_without);
+  /* The jam takes hold at its own time while the module is still dark, so the
+   * drum stops there instead of coasting on to the end of the outage. */
+  TEST_CHECK(jammed_with);
+  TEST_CHECK(!jammed_without);
+  TEST_CHECK(with_jam < without);
+  /* A jam due after the outage is not applied before the module is back. */
+  bool jammed_late = true;
+  count_after_outage(5 * MS, 8 * MS, &jammed_late);
+  TEST_CHECK(!jammed_late);
+}
+
 static void test_a_power_loss_ends_on_a_grant_boundary_without_overshoot(void) {
   sfemu_seam::Resume resume = reset_a_spinning_module(1234567);
   FakeLink next;
@@ -637,4 +668,6 @@ TEST_LIST = {
     {"a power loss ends exactly when its dark time does",
      test_a_power_loss_ends_on_a_grant_boundary_without_overshoot},
     {"a script replays identically", test_a_script_replays_identically},
+    {"a fault due inside a power loss strikes during it",
+     test_a_fault_due_inside_a_power_loss_strikes_during_it},
     {NULL, NULL}};

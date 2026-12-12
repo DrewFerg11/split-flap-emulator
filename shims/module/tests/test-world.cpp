@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -427,6 +428,12 @@ static void test_the_control_channel_schedules_a_power_loss(void) {
   TEST_CHECK(
       ask(pair[1], &control, &rig.world, "power 1 " + when + " 1000000 extra").rfind("error", 0) ==
       0);
+  /* A power request names what it needs; the other commands keep the generic
+   * reply. */
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + when).rfind("error power needs", 0) ==
+             0);
+  TEST_CHECK(
+      ask(pair[1], &control, &rig.world, "reset 9 " + when).rfind("error unknown module", 0) == 0);
   TEST_CHECK(control.pending == nullptr);
 
   TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + when + " 40000000") == "ok");
@@ -447,6 +454,56 @@ static void test_the_control_channel_schedules_a_power_loss(void) {
   close(pair[1]);
 }
 
+/* A power cycle must not make the world wait for the dark module: one long
+ * advance, with nothing ticking the world in between, runs the whole outage at
+ * model speed, and the module is back and answering afterwards. */
+static void test_a_power_loss_does_not_stall_a_single_long_advance(void) {
+  Rig rig;
+  rig.start();
+  TEST_CHECK(rig.enumerate(false).size() == MODULES);
+  const vclock_time_t lost_at = rig.now();
+  REQUIRE(sfemu_world_power_cycle_module(&rig.world, 0, 60 * MS, 10000) == 0);
+
+  const auto began = std::chrono::steady_clock::now();
+  REQUIRE(sfemu_world_advance(&rig.world, lost_at + 200 * MS) == 0);
+  const auto wall_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - began)
+                           .count();
+  TEST_CHECK(rig.world.now == lost_at + 200 * MS);
+  TEST_CHECK(wall_ms < 2000);
+
+  const uint8_t seed_byte = 9;
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1) != nullptr);
+}
+
+/* The same, with the outage scheduled through the control channel so that it
+ * begins inside one long advance: the world keeps running through it. */
+static void test_a_scheduled_power_loss_inside_one_advance_runs_at_model_speed(void) {
+  Rig rig;
+  rig.start();
+  TEST_CHECK(rig.enumerate(false).size() == MODULES);
+  int pair[2];
+  REQUIRE(socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) == 0);
+  sfemu_scenario_control control;
+  REQUIRE(sfemu_scenario_control_open(&control, pair[0]) == 0);
+  const vclock_time_t at = rig.now() + 10 * MS;
+  TEST_CHECK(ask(pair[1], &control, &rig.world, "power 1 " + std::to_string(at) + " 60000000") ==
+             "ok");
+
+  const auto began = std::chrono::steady_clock::now();
+  REQUIRE(sfemu_scenario_advance(&control, &rig.world, at + 200 * MS) == 0);
+  const auto wall_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - began)
+                           .count();
+  TEST_CHECK(rig.world.now == at + 200 * MS);
+  TEST_CHECK(wall_ms < 2000);
+  const uint8_t seed_byte = 9;
+  TEST_CHECK(rig.exchange(sfbus::ADDR_NEW, sfbus::C_DISCOVER, &seed_byte, 1) != nullptr);
+
+  sfemu_scenario_control_close(&control);
+  close(pair[1]);
+}
+
 TEST_LIST = {
     {"three modules are placed in chain order", test_three_modules_are_placed_in_chain_order},
     {"each module homes against its own hall edge",
@@ -458,4 +515,8 @@ TEST_LIST = {
     {"the control channel schedules a power loss", test_the_control_channel_schedules_a_power_loss},
     {"a power loss silences the module until the supply returns",
      test_a_power_loss_silences_the_module_until_the_supply_returns},
+    {"a power loss does not stall a single long advance",
+     test_a_power_loss_does_not_stall_a_single_long_advance},
+    {"a scheduled power loss inside one advance runs at model speed",
+     test_a_scheduled_power_loss_inside_one_advance_runs_at_model_speed},
     {NULL, NULL}};

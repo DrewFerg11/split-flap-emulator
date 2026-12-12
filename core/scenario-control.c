@@ -129,6 +129,10 @@ void sfemu_scenario_request(sfemu_scenario_control *control, const sfemu_world *
       *next = reset;
       length = snprintf(reply, sizeof reply, "ok");
     }
+  } else if (strncmp(request, "power ", 6) == 0) {
+    length = snprintf(reply, sizeof reply,
+                      "error power needs a known module, a time in the future and a duration "
+                      "above zero within the limit");
   } else {
     length = snprintf(reply, sizeof reply, "error unknown module, invalid command or time in past");
   }
