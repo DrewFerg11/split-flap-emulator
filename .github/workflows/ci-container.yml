@@ -28,8 +28,11 @@ jobs:
           docker run --rm split-flap-emulator:ci validate /opt/sfemu/scenarios/three-modules.yaml
       - name: The image holds no firmware and no firmware-linked build
         run: |
+          # find exits 1 when it meets a directory the image user cannot read,
+          # which says nothing about firmware, so the check reads its output
+          # and ignores its status. The earlier steps already ran the image.
           found="$(docker run --rm --entrypoint sh split-flap-emulator:ci -c \
-            'find / -xdev \( -name node.cpp -o -name sfemu-module -o -name sfemu-native-wall -o -name bench.h \) 2>/dev/null')"
+            'find / -xdev \( -name node.cpp -o -name sfemu-module -o -name sfemu-native-wall -o -name bench.h \) 2>/dev/null || true')"
           if [ -n "$found" ]; then
             echo "::error::firmware or a firmware-linked build is inside the image:"
             echo "$found"
