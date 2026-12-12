@@ -40,6 +40,7 @@ PAGES: list[tuple[str, str, str]] = [
     ("cli.html", "docs/cli.md", "Command line and outputs"),
     ("modes.html", "docs/guide/modes.md", "Modes"),
     ("limits.html", "docs/guide/limits.md", "Known limits"),
+    ("reusable-workflow.html", "docs/reusable-workflow.md", "Firmware pull requests"),
     ("baselines.html", "docs/scenario-baselines.md", "Regression baselines"),
     ("module-model.html", "docs/module-model.md", "Module model"),
     ("qemu.html", "qemu/README.md", "QEMU build"),
