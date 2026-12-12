@@ -74,6 +74,7 @@ typedef enum {
  *             UART interrupt reads the data register whatever the error
  *             flags say); the flags are for the model's own bookkeeping.
  *   ENUM_IN   value = 0 or 1, the level on the module's ENUM_IN pin.
+ *   MODULE_FAULT  value = a sfemu_module_fault applied at the stamped time.
  *
  * Reports (the module's outputs, each stamped with the local time it
  * happens at, which is never later than the grant it was reported under):
@@ -90,7 +91,17 @@ typedef enum {
 typedef enum {
   SFEMU_INPUT_BUS_BYTE = 1,
   SFEMU_INPUT_ENUM_IN = 2,
+  SFEMU_INPUT_MODULE_FAULT = 3,
 } sfemu_input_kind;
+
+typedef enum {
+  SFEMU_FAULT_HALL_HIGH = 1,
+  SFEMU_FAULT_HALL_LOW,
+  SFEMU_FAULT_HALL_RESTORE,
+  SFEMU_FAULT_MOTOR_JAM,
+  SFEMU_FAULT_MOTOR_RESTORE,
+  SFEMU_FAULT_MOTOR_DEAD,
+} sfemu_module_fault;
 
 typedef enum {
   SFEMU_REPORT_BUS_DRIVER = 1,

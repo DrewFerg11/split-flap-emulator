@@ -151,6 +151,8 @@ bool sfemu_world_active(const sfemu_world *world);
 /* Reset module `index` by re-exec, as the microcontroller's reset would; its
  * physical state carries over. Returns 0, or -1 on timeout or error. */
 int sfemu_world_reset_module(sfemu_world *world, size_t index, int timeout_ms);
+/* Apply a physical fault at the world's current settled time. */
+int sfemu_world_fault_module(sfemu_world *world, size_t index, sfemu_module_fault fault);
 
 /* Send every module SHUTDOWN, wait for the processes to exit, kill and reap
  * stragglers. Idempotent. Returns 0 when every module exited cleanly. */

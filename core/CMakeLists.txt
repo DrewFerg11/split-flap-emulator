@@ -15,6 +15,7 @@ add_library(sfemu_core STATIC
     equeue.c
     hub.c
     world.c
+    scenario-control.c
     motor.c
     drum.c
     current.c

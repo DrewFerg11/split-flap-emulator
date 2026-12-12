@@ -96,7 +96,8 @@ def test_validate_and_list(inputs, capsys):
     assert "missing" in capsys.readouterr().err
 
 
-def test_native_mode_reports_unavailable(inputs, capsys):
+def test_native_mode_reports_unavailable(inputs, capsys, monkeypatch):
+    monkeypatch.delenv("SFEMU_NATIVE_WALL", raising=False)
     _, output, _, args = inputs
     assert cli.main([*args, "--mode", "native"]) == 2
     assert "native controller execution is unavailable" in capsys.readouterr().err

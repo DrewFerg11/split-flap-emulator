@@ -8,11 +8,13 @@ homing and movement against the QEMU controller with native module processes.
 | --- | --- |
 | `send` | One console command. Quote commands that begin with `*`. |
 | `wait_for` | A literal substring in the next lines received from the console. Consumes lines through the match. |
+| `wait_for_all` | A list of distinct literal substrings in the next console lines. All must appear within one timeout, in any order. |
 | `assert_console` | A literal substring in the lines already consumed since the most recent `send`. |
 | `advance` | Positive virtual milliseconds. |
 | `wait_settled` | Empty. Wait for all modules to be idle with a quiet bus for `quiet_ms`. |
 | `assert_flap` | Mapping with one-based hardware `module`, zero-based `flap`, and optional `tolerance_flaps`. Distance wraps at the end of the drum. |
 | `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, and absolute virtual time `at_ms`. |
+| `set_bus_noise` | Replace RX noise using a 32-bit `seed` and optional `drop_ppm`, `duplicate_ppm`, and `bit_flip_ppm` rates (0 to 1,000,000 each). Omitted rates are zero. |
 
 Defaults are 30 wall-clock seconds per wait, a 20 virtual millisecond quiet
 period, and a flap tolerance of 0.25. Set `timeout_s`, `quiet_ms`, and
@@ -22,10 +24,30 @@ range from 0 to 0.5 flaps.
 The QEMU controller runs continuously. `advance` waits for at least the
 requested virtual time after the step begins. Settling uses the simulated bus
 and motor state. Flap assertions sample the actual model position. The QEMU
-backend supports the `reset` fault for a native module. A reset must be
-scheduled before its absolute virtual timestamp and preserves the model's
-physical state. Unsupported fault kinds fail with the scenario and step number.
+and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
+`hall_restore`, `motor_jam`, `motor_dead` and `motor_restore` on a native module. Faults
+must be scheduled before their absolute virtual timestamp. A firmware reset
+preserves the physical state and active physical faults. Unsupported fault
+kinds fail with the scenario and step number.
+
+`set_bus_noise` applies to each receiver immediately and replaces the
+previous rates. Use a seed with no rates to restore clean reception.
 
 With the binaries and image listed in [the QEMU guide](../qemu/README.md),
 install the development dependencies and run
 `pytest tests/test_scenario_qemu.py -rs` to exercise the checked-in scenario.
+
+## Native regression scenarios
+
+Run the same three-module scenario with `--mode native`, or pair a
+scenario below with its wall description. The
+[baseline guide](../docs/scenario-baselines.md) covers capturing and
+checking run artifacts.
+
+| Scenario | Hardware | Checks |
+| --- | --- | --- |
+| [Mixed rows](mixed-wall-enumeration.yaml) | [Mixed sizes](../hardware/mixed-sizes.yaml) | All three modules are placed across two uneven rows. |
+| [Calibration](calibrate-module.yaml) | [Three modules](../hardware/three-modules.yaml) | The controller measures two revolutions and saves a flap offset. This currently exercises the procedure; the simulated stopping distance can bias the measured counts per revolution. |
+| [Stall and recovery](stall-and-recover.yaml) | [Three modules](../hardware/three-modules.yaml) | A low-duty home stalls and homing succeeds after restoring normal duties. |
+| [Bus timeouts and recovery](bus-timeouts-and-recovery.yaml) | [Three modules](../hardware/three-modules.yaml) | A seeded drop triggers a retry, sustained noise causes timeouts, and the wall enumerates after noise is cleared. |
+| [21-row move](table-21x3-move.yaml) | [21-row table](../hardware/table-21x3.yaml) | Every module is placed and reports completion of a broadcast flap move. Use the completion messages to check command handling; physical alignment still depends on braking accuracy. |

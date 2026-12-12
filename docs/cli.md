@@ -10,16 +10,19 @@ module executable as described in the [QEMU guide](../qemu/README.md). Set
 sfemu --version
 sfemu list scenarios
 sfemu validate scenarios/three-modules.yaml
-sfemu run scenarios/three-modules.yaml --hardware qemu/tests/hardware-3.json \
+sfemu run scenarios/three-modules.yaml --hardware hardware/three-modules.yaml \
   --mode qemu --speed max --seed 1 --out runs/three-modules \
   --build-info build/build-info.json
 ```
 
 `run` defaults to QEMU, seed 1, and `max` speed. `realtime` requests QEMU
 clock alignment with the host. The emulator can fall behind the host when
-the model or guest is busy. `--mode native` reports an unavailable backend
-until the native controller and wall launcher are available. Hardware input
-is the [versioned JSON](../hardware/README.md) accepted by the C launcher.
+the model or guest is busy. `--mode native` uses the cooperative controller
+with native modules. Set `SFEMU_NATIVE_WALL` to the `sfemu-native-wall`
+executable and `SFEMU_MODULE` to `sfemu-module`. The native real-time mode
+paces virtual advances against the host clock. Hardware input
+accepts [wall YAML](../hardware/README.md) or the versioned JSON used by the C
+launcher. The YAML seed applies unless the command line overrides it.
 Generate the build identity with [build_info.py](../tools/README.md) for the
 build being run. The runner validates its structure and includes it verbatim
 as data in the run directory.

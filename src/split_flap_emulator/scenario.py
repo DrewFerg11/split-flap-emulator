@@ -10,6 +10,8 @@ from typing import Protocol
 
 import yaml
 
+from split_flap_emulator.yamlio import UniqueKeyLoader
+
 
 class ScenarioError(ValueError):
     """A scenario document failed validation."""
@@ -48,11 +50,16 @@ class Transport(Protocol):
     def schedule_fault(self, module: int, kind: str, at_ms: int, timeout_s: float) -> None:
         """Schedule a fault at an absolute time on the simulated clock."""
 
+    def set_bus_noise(
+        self, seed: int, drop_ppm: int, duplicate_ppm: int, bit_flip_ppm: int, timeout_s: float
+    ) -> None:
+        """Replace the bus noise rates and restart the seeded noise streams."""
+
 
 @dataclass(frozen=True)
 class Step:
     action: str
-    value: str | int | dict
+    value: str | int | dict | tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -62,21 +69,6 @@ class Scenario:
     timeout_s: float = 30
     quiet_ms: int = 20
     tolerance_flaps: float = 0.25
-
-
-class _Loader(yaml.SafeLoader):
-    """Reject duplicate keys instead of silently taking the last value."""
-
-    def construct_mapping(self, node, deep=False):
-        mapping = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, str):
-                raise ScenarioError(f"line {key_node.start_mark.line + 1}: expected a string key")
-            if key in mapping:
-                raise ScenarioError(f"line {key_node.start_mark.line + 1}: duplicate key {key!r}")
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
 
 
 def _mapping(value, path: str, required: set[str], optional: set[str] = frozenset()) -> dict:
@@ -117,6 +109,13 @@ def _step(raw, path: str) -> Step:
     match action:
         case "send" | "wait_for" | "assert_console":
             return Step(action, _text(value, path))
+        case "wait_for_all":
+            if not isinstance(value, list) or not value:
+                raise ScenarioError(f"{path}: expected a non-empty list of substrings")
+            matches = tuple(_text(item, f"{path}[{i}]") for i, item in enumerate(value, 1))
+            if len(set(matches)) != len(matches):
+                raise ScenarioError(f"{path}: substrings must be unique")
+            return Step(action, matches)
         case "advance":
             return Step(action, _integer(value, path, 1))
         case "wait_settled":
@@ -144,6 +143,21 @@ def _step(raw, path: str) -> Step:
                     "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
                 },
             )
+        case "set_bus_noise":
+            rates = {"drop_ppm", "duplicate_ppm", "bit_flip_ppm"}
+            data = _mapping(value, path, {"seed"}, rates)
+            args = {}
+            for field, maximum in (
+                ("seed", 2**32 - 1),
+                ("drop_ppm", 1_000_000),
+                ("duplicate_ppm", 1_000_000),
+                ("bit_flip_ppm", 1_000_000),
+            ):
+                number = _integer(data.get(field, 0), f"{path}.{field}", 0)
+                if number > maximum:
+                    raise ScenarioError(f"{path}.{field}: expected an integer <= {maximum}")
+                args[field] = number
+            return Step(action, args)
         case _:
             raise ScenarioError(f"{path}: unknown action")
 
@@ -152,7 +166,7 @@ def load(path: Path) -> Scenario:
     """Load one file and report file and field names for invalid data."""
     try:
         root = _mapping(
-            yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader),
+            yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader),
             "scenario",
             {"schema", "name", "steps"},
             {"timeout_s", "quiet_ms", "tolerance_flaps"},
@@ -181,16 +195,21 @@ class Executor:
         self.events: list[dict] = []
         self._command_start = 0
 
-    def _wait_for(self, text: str, timeout: float) -> None:
+    def _wait_for(self, matches: tuple[str, ...], timeout: float) -> None:
+        pending = set(matches)
         deadline = monotonic() + timeout
         while (remaining := deadline - monotonic()) > 0:
             line = self.transport.receive(remaining)
             if line is None:
                 break
             self.transcript.append(line)
-            if text in line:
+            pending.difference_update(text for text in matches if text in line)
+            if not pending:
                 return
-        raise ScenarioFailure(f"did not see {text!r} within {timeout:g}s")
+        raise ScenarioFailure(
+            f"did not see {', '.join(repr(text) for text in matches if text in pending)} "
+            f"within {timeout:g}s"
+        )
 
     def _assert_flap(self, args: dict, scenario: Scenario) -> None:
         module = args["module"]
@@ -222,6 +241,8 @@ class Executor:
                         self._command_start = len(self.transcript)
                         self.transport.send(value)
                     case "wait_for":
+                        self._wait_for((value,), scenario.timeout_s)
+                    case "wait_for_all":
                         self._wait_for(value, scenario.timeout_s)
                     case "assert_console":
                         if not any(
@@ -236,6 +257,8 @@ class Executor:
                         self._assert_flap(value, scenario)
                     case "inject_fault":
                         self.transport.schedule_fault(**value, timeout_s=scenario.timeout_s)
+                    case "set_bus_noise":
+                        self.transport.set_bus_noise(**value, timeout_s=scenario.timeout_s)
             except (ScenarioFailure, BackendError, OSError) as exc:
                 event["status"] = "failed" if isinstance(exc, ScenarioFailure) else "error"
                 tail = "\n".join(self.transcript[-12:]) or "(empty)"

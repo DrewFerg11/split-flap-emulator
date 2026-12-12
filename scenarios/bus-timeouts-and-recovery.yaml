@@ -1,0 +1,24 @@
+schema: 1
+name: Detect bus noise and recover after it clears
+timeout_s: 15
+steps:
+  - wait_for: selected module
+  - set_bus_noise: {seed: 35, drop_ppm: 10000}
+  - send: 1 ping
+  - wait_for: "[1] fw"
+  - set_bus_noise: {seed: 35, drop_ppm: 1000000}
+  - send: 1 ping
+  - wait_for: "[1] no reply"
+  - set_bus_noise: {seed: 35, duplicate_ppm: 1000000}
+  - send: 1 ping
+  - wait_for: "[1] no reply"
+  - set_bus_noise: {seed: 35, bit_flip_ppm: 1000000}
+  - send: 1 ping
+  - wait_for: "[1] no reply"
+  - send: enum
+  - wait_for: 0 modules placed
+  - set_bus_noise: {seed: 35}
+  - send: enum
+  - wait_for: 3 modules placed
+  - send: 1 ping
+  - wait_for: "[1] fw"

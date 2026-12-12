@@ -41,7 +41,7 @@ def test_cli_realtime_run(tmp_path):
                 "run",
                 str(ROOT / "scenarios" / "three-modules.yaml"),
                 "--hardware",
-                str(ROOT / "qemu" / "tests" / "hardware-3.json"),
+                str(ROOT / "hardware" / "three-modules.yaml"),
                 "--speed",
                 "realtime",
                 "--out",
