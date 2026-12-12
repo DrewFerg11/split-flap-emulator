@@ -57,6 +57,11 @@ extend-exclude = ["cache", "runs"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+# The viewer page is embedded markup and script; its lines follow web
+# conventions rather than the Python line length.
+"src/split_flap_emulator/viewer.py" = ["E501"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

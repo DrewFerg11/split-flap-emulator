@@ -8,7 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from split_flap_emulator import buildinfo, runs, scenario
+from split_flap_emulator import buildinfo, runs, scenario, viewer
+from split_flap_emulator.panel import Panel
 
 PACKAGE = "split_flap_emulator"
 FALLBACK_VERSION = buildinfo.FALLBACK_VERSION
@@ -116,11 +117,23 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--seed", type=int, help="override the hardware seed (default 1)")
     run.add_argument("--out", type=Path, required=True, help="new output directory")
     run.add_argument(
+        "--panel",
+        nargs="?",
+        const=0,
+        type=int,
+        metavar="PORT",
+        help="serve the live panel on 127.0.0.1 (a free port unless one is given) and wait "
+        "for a browser to connect before the scenario starts",
+    )
+    run.add_argument(
         "--build-info",
         type=Path,
         default=buildinfo.DEFAULT_BUILD_INFO_PATH,
         help="identity file for the emulator and firmware build",
     )
+    replay = subcommands.add_parser("replay", help="write the replay page for a finished run")
+    replay.add_argument("run", type=Path, help="a run directory")
+    replay.add_argument("--out", type=Path, help="page to write (default: RUN/replay.html)")
     return parser
 
 
@@ -213,6 +226,25 @@ def _build_info_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+PANEL_WAIT_S = 120.0
+
+
+def _open_panel(args: argparse.Namespace) -> Panel | None:
+    """Start the live panel for a run, if asked, and give a browser time to join."""
+    if args.panel is None:
+        return None
+    if not 0 <= args.panel <= 65535:
+        raise ValueError("--panel must be a port from 0 to 65535")
+    panel = Panel(scenario.load(args.scenario).name, args.panel)
+    panel.start()
+    print(
+        f"sfemu run: live panel at {panel.url} (waiting up to {PANEL_WAIT_S:g}s)", file=sys.stderr
+    )
+    if not panel.wait_for_client(PANEL_WAIT_S):
+        print("sfemu run: no browser connected; running without one", file=sys.stderr)
+    return panel
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the ``sfemu`` console script.
 
@@ -255,18 +287,26 @@ def main(argv: list[str] | None = None) -> int:
             for path in sorted(args.directory.iterdir()):
                 if path.is_file() and path.suffix in (".yaml", ".yml"):
                     print(f"{path}\t{scenario.load(path).name}")
+        elif args.command == "replay":
+            print(viewer.write_replay(args.run, args.out))
         elif args.command == "run":
             if args.seed is not None and not 0 <= args.seed <= 0xFFFFFFFF:
                 raise ValueError("--seed must be an unsigned 32-bit integer")
-            status, error = runs.run_case(
-                args.scenario,
-                args.hardware,
-                args.out,
-                args.build_info,
-                mode=args.mode,
-                speed=args.speed,
-                seed=args.seed,
-            )
+            panel = _open_panel(args)
+            try:
+                status, error = runs.run_case(
+                    args.scenario,
+                    args.hardware,
+                    args.out,
+                    args.build_info,
+                    mode=args.mode,
+                    speed=args.speed,
+                    seed=args.seed,
+                    panel=panel,
+                )
+            finally:
+                if panel is not None:
+                    panel.close()
             if error:
                 print(f"sfemu run: {error}", file=sys.stderr)
             return status

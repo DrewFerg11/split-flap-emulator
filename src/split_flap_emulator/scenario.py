@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -208,13 +209,33 @@ def load(path: Path) -> Scenario:
         raise ScenarioError(f"{path}: {exc}") from exc
 
 
+def _detail(step: Step) -> str:
+    """The step's argument as short text, for timelines and the panel."""
+    value = step.value
+    if value is None or (step.action == "wait_settled" and value == 0):
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {item}" for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return ", ".join(map(str, value))
+    return str(value)
+
+
 class Executor:
     """Execute a scenario, retaining ordered console lines for diagnostics and reports."""
 
-    def __init__(self, transport: Transport):
+    def __init__(self, transport: Transport, observer: Callable[[dict], None] | None = None):
+        """Call observer with each step's event once the step has ended.
+
+        The event then carries the console lines the step consumed, and the
+        observer may add to it (the runner adds drum samples).
+        """
         self.transport = transport
         self.transcript: list[str] = []
         self.events: list[dict] = []
+        self.observer = observer
         self._command_start = 0
 
     def _wait_for(self, matches: tuple[str, ...], timeout: float) -> None:
@@ -254,8 +275,14 @@ class Executor:
     def run(self, scenario: Scenario) -> None:
         started = monotonic()
         for index, step in enumerate(scenario.steps, 1):
-            event = {"step": index, "action": step.action, "started_s": monotonic() - started}
+            event = {
+                "step": index,
+                "action": step.action,
+                "detail": _detail(step),
+                "started_s": monotonic() - started,
+            }
             self.events.append(event)
+            consumed = len(self.transcript)
             try:
                 value = step.value
                 match step.action:
@@ -292,3 +319,6 @@ class Executor:
                 event["status"] = "passed"
             finally:
                 event["ended_s"] = monotonic() - started
+                event["console"] = self.transcript[consumed:]
+                if self.observer is not None:
+                    self.observer(event)
