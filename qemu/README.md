@@ -101,12 +101,23 @@ controller image in the pinned QEMU with the same launcher and no changes:
   defined only in `hw/xtensa/esp32_picsimlab.c`, the `esp32-picsimlab` machine.
   The S3 machine has none, at the pinned commit and at the fork's head, so
   the launcher cannot yet attach the bus, driver-enable or ENUM pins to an S3.
-- The S3 controller's console is USB-CDC, which QEMU does not model, so its
-  console lines are not on UART0.
+- The S3 controller's console is USB-CDC in the release candidates, which QEMU
+  does not model, so its console lines are not on UART0. The firmware
+  repository has said that its next controller release mirrors the console
+  (output and input) on UART0 at 115200 in every S3 build, always on, so the
+  released image works under QEMU; the console then shares UART0 with the
+  ESP-IDF boot log. The cooperative (native) build is unchanged. Until that
+  release, scenarios cannot drive an S3 controller.
 - The image expects octal PSRAM, which the machine does not provide; the
-  firmware logs the failure and continues without it.
+  firmware logs the failure and continues without it. The firmware reports that
+  it never requires PSRAM (the framework ignores a missing chip and uses it
+  only as extra heap), so console scenarios are safe without it. Heap
+  headroom under heavy load (web UI, MQTT and updates together) has not been
+  measured without PSRAM; treat running out of memory there as a QEMU
+  limitation.
 
-Running scenarios against an S3 controller needs the last two points solved.
+Running scenarios against an S3 controller needs the UART console above and
+pin observation (the previous point).
 
 ## Bus attachment
 
