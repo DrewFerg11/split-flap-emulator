@@ -6,11 +6,14 @@ test can skip with a reason):
   SFEMU_QEMU_LAUNCHER  the launcher executable (qemu/launcher.c)
   SFEMU_QEMU_LIB       libqemu-xtensa.so
   SFEMU_QEMU_SRC       the pinned QEMU source tree (its pc-bios holds the ROMs)
-  SFEMU_FLASH_IMAGE    the 4 MiB flash image (tools/make_flash_image.py)
+  SFEMU_FLASH_IMAGE    the flash image (tools/make_flash_image.py)
+  SFEMU_QEMU_CHIP      the controller's chip: ``esp32`` (the default) or ``esp32s3``
 
 The console is UART0, the serial port of the ``esp32-picsimlab`` machine, wired
 to the process's stdio, exactly as a person at the controller's serial monitor
-would see it.
+would see it. The ESP32-S3's stock machine has no pin or UART callbacks for
+the launcher to attach to, and an S3 controller's own console is USB-CDC, which
+QEMU does not model; an S3 boot shows its ROM and start-up output on UART0.
 """
 
 from __future__ import annotations
@@ -29,6 +32,43 @@ from typing import NamedTuple
 from split_flap_emulator.scenario import BackendError, Drum, ScenarioFailure
 
 QEMU_PIECES = ("SFEMU_QEMU_LAUNCHER", "SFEMU_QEMU_LIB", "SFEMU_QEMU_SRC", "SFEMU_FLASH_IMAGE")
+
+
+CHIPS = ("esp32", "esp32s3")
+
+
+def qemu_chip() -> str:
+    """The chip of the controller image, from ``SFEMU_QEMU_CHIP`` (default ``esp32``)."""
+    chip = os.environ.get("SFEMU_QEMU_CHIP") or "esp32"
+    if chip not in CHIPS:
+        raise BackendError(f"SFEMU_QEMU_CHIP is {chip!r}; expected one of {', '.join(CHIPS)}")
+    return chip
+
+
+def machine_arguments(chip: str, flash: Path, pc_bios: Path) -> list[str]:
+    """The QEMU arguments that select the machine for ``chip`` and attach its flash."""
+    common = ["-L", str(pc_bios), "-drive", f"file={flash},if=mtd,format=raw", "-nographic"]
+    if chip == "esp32":
+        return [
+            "-M",
+            "esp32-picsimlab",
+            *common,
+            "-nic",
+            "user,model=esp32_wifi,net=192.168.4.0/24",
+            "-global",
+            "driver=timer.esp32.timg,property=wdt_disable,value=true",
+            "-global",
+            "driver=esp32.gpio,property=strap_mode,value=0x12",
+        ]
+    if chip == "esp32s3":
+        return [
+            "-M",
+            "esp32s3",
+            *common,
+            "-global",
+            "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
+        ]
+    raise BackendError(f"no QEMU machine for chip {chip!r}")
 
 
 def missing_pieces(*extra: str) -> list[str]:
@@ -101,22 +141,7 @@ def start_launcher(
     shutil.copyfile(os.environ["SFEMU_FLASH_IMAGE"], flash)
     command = [os.environ["SFEMU_QEMU_LAUNCHER"], "--lib", os.environ["SFEMU_QEMU_LIB"]]
     command += launcher_args
-    command += [
-        "--",
-        "-M",
-        "esp32-picsimlab",
-        "-L",
-        str(pc_bios),
-        "-drive",
-        f"file={flash},if=mtd,format=raw",
-        "-nographic",
-        "-nic",
-        "user,model=esp32_wifi,net=192.168.4.0/24",
-        "-global",
-        "driver=timer.esp32.timg,property=wdt_disable,value=true",
-        "-global",
-        "driver=esp32.gpio,property=strap_mode,value=0x12",
-    ]
+    command += ["--", *machine_arguments(qemu_chip(), flash, pc_bios)]
     if realtime:
         command += ["-icount", "shift=3,align=on,sleep=on"]
     process = subprocess.Popen(

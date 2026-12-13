@@ -84,6 +84,30 @@ sends `?` and checks the help text. It runs only when `SFEMU_QEMU_LAUNCHER`,
 `SFEMU_QEMU_LIB`, `SFEMU_QEMU_SRC` and `SFEMU_FLASH_IMAGE` name the pieces;
 `CI / QEMU` builds them and sets those variables.
 
+## Controller chips
+
+`SFEMU_QEMU_CHIP` (`esp32`, the default, or `esp32s3`) selects the machine
+(`machine_arguments` in `src/split_flap_emulator/qemu_console.py`), and
+`controller.json` may name the controller's `chip` and `flash_mib` (default
+`esp32`, 4). `tools/make_flash_image.py --chip` places the bootloader at the
+chip's offset: 0x1000 on the ESP32, 0x0 on the ESP32-S3.
+
+What a boot of an ESP32-S3 controller shows today, from a boot of the released
+controller image in the pinned QEMU with the same launcher and no changes:
+
+- The stock `esp32s3` machine runs the fork's ROM (`pc-bios/esp32s3_rev0_rom.bin`),
+  the bootloader and the application's start-up; the log appears on UART0.
+- The pin, UART and I2C callbacks of the launcher (`callbacks_t`, ABI above) are
+  defined only in `hw/xtensa/esp32_picsimlab.c`, the `esp32-picsimlab` machine.
+  The S3 machine has none, at the pinned commit and at the fork's head, so
+  the launcher cannot yet attach the bus, driver-enable or ENUM pins to an S3.
+- The S3 controller's console is USB-CDC, which QEMU does not model, so its
+  console lines are not on UART0.
+- The image expects octal PSRAM, which the machine does not provide; the
+  firmware logs the failure and continues without it.
+
+Running scenarios against an S3 controller needs the last two points solved.
+
 ## Bus attachment
 
 With `--modules N` the launcher attaches the controller's bus to the bus model

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the controller firmware for the `esp32dev` environment at the commit in
-# firmware.json and assemble the 4 MiB flash image QEMU boots (plan phase P8.2).
+# firmware.json and assemble the flash image QEMU boots (plan phase P8.2): 4 MiB for
+# an ESP32 unless controller.json names another `chip` and `flash_mib`.
 #
 # The firmware tree is fetched by tools/fetch_firmware.py and is never
 # modified; PlatformIO builds in it, and its outputs land in the tree's own
@@ -49,8 +50,14 @@ FIRMWARE_CACHE="${SFEMU_FIRMWARE_CACHE:-$REPO_ROOT/build/firmware-linux}"
 
 setting() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" \
     "$REPO_ROOT/qemu/controller.json" "$1"; }
+setting_or() { python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))" \
+    "$REPO_ROOT/qemu/controller.json" "$1" "$2"; }
 ENVIRONMENT="$(setting environment)"
 PLATFORM="$(setting platform)"
+# The chip and flash size of the controller's board; an ESP32 with 4 MiB unless
+# controller.json says otherwise.
+CHIP="$(setting_or chip esp32)"
+FLASH_MIB="$(setting_or flash_mib 4)"
 
 # The pinned firmware, verified against firmware.json by the fetch script.
 python3 "$REPO_ROOT/tools/fetch_firmware.py" --pin "$REPO_ROOT/firmware.json" \
@@ -68,5 +75,7 @@ python3 "$REPO_ROOT/tools/make_flash_image.py" \
     --partitions "$BUILD/partitions.bin" \
     --boot-app0 "$BOOT_APP0" \
     --app "$BUILD/firmware.bin" \
+    --chip "$CHIP" \
+    --size-mib "$FLASH_MIB" \
     --out "$OUT/flash.bin"
 echo "built $OUT/flash.bin"
