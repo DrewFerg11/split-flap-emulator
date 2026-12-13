@@ -1,9 +1,10 @@
 # Boot the controller firmware under QEMU (plan P8.2). The job restores the
 # QEMU library built by CI / QEMU Build (same cache key; it builds on a miss),
-# builds the controller for esp32dev at the pinned firmware commit, assembles
-# the flash image and runs the boot test: banner, then the help text, then the
-# stand-in modules. It also builds the native module from the pinned firmware
-# and runs the three-module enumerate, home and flap scenario.
+# fetches the released ESP32-S3 controller image, checks it against the pinned
+# checksums and assembles the flash image, then runs the S3 boot test: ROM,
+# bootloader, application entry. The tests that drive the controller's console
+# (help text, stand-in modules, native-module scenarios) skip on an S3 image
+# with that reason until the firmware's console is on UART0.
 # Everything runs in the development container, since the library and the
 # launcher are built against its libraries.
 name: CI / QEMU
@@ -21,7 +22,9 @@ on:
       - "tests/qemu_console.py"
       - "tests/test_cli_qemu.py"
       - "tests/test_cli_qemu_scenarios.py"
+      - "tests/test_qemu_boot_s3.py"
       - "tools/check_parity.py"
+      - "tools/fetch_controller_release.py"
       - "tests/test_scenario*.py"
       - "src/split_flap_emulator/scenario.py"
       - "src/split_flap_emulator/cli.py"
@@ -59,14 +62,16 @@ jobs:
           key: qemu-${{ runner.os }}-${{ hashFiles('qemu/qemu.json', 'qemu/build.sh', 'qemu/abi.json', 'Dockerfile.dev') }}
       - if: steps.qemu.outputs.cache-hit != 'true'
         run: bash tools/dev.sh bash qemu/build.sh
-      # PlatformIO's toolchains and the Arduino core are large; they are keyed
-      # on the pinned firmware commit, the pinned platform and the image that runs
-      # PlatformIO.
+      # The controller image is the firmware repository's released build, not a
+      # build made here: the tool downloads the release assets, accepts each only
+      # if its SHA-256 matches qemu/controller-release.json, and lays them out as
+      # the flash image. Verified downloads are cached by that manifest.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/pio
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware.json', 'qemu/controller.json', 'Dockerfile.dev') }}
-      - run: bash tools/dev.sh bash qemu/build-controller.sh
+          path: build/release-cache
+          key: controller-release-${{ hashFiles('qemu/controller-release.json') }}
+      - name: Fetch the released controller image
+        run: python3 tools/fetch_controller_release.py --out build/controller --cache-dir build/release-cache
       - name: Boot the controller image and check its console, with and without native modules
         run: |
           bash tools/dev.sh bash -c '
@@ -82,9 +87,10 @@ jobs:
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             export SFEMU_QEMU_SRC=/workspace/build/qemu/src
             export SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin
+            export SFEMU_QEMU_CHIP=esp32s3
             export SFEMU_PARITY_DIR=/workspace/build/parity
             rm -rf "$SFEMU_PARITY_DIR"
-            /tmp/venv/bin/pytest tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py tests/test_cli_qemu.py tests/test_cli_qemu_scenarios.py -v -rs -s
+            /tmp/venv/bin/pytest tests/test_qemu_boot_s3.py tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py tests/test_cli_qemu.py tests/test_cli_qemu_scenarios.py -v -rs -s
           '
       # The table says, per core scenario, whether the QEMU run agrees with a
       # native run, or why there was nothing to compare.

@@ -11,7 +11,9 @@ at 0x8000 on every chip, the bootloader at 0x1000 on the ESP32 and at 0x0 on
 the ESP32-S3 (``--chip``).
 
 Nothing is padded into the data partitions: an unwritten file-system partition
-reads as erased flash, exactly like a freshly flashed board.
+reads as erased flash, exactly like a freshly flashed board. A file-system image
+given with ``--filesystem`` goes into the SPIFFS/LittleFS partition, as the
+web flasher writes it.
 
 Output: the image at ``--out``, and a JSON summary on stdout naming each placed
 part with its offset and size, plus the flash size.
@@ -41,6 +43,7 @@ TYPE_DATA = 0x01
 SUBTYPE_APP_FACTORY = 0x00
 SUBTYPE_APP_OTA_0 = 0x10
 SUBTYPE_DATA_OTA = 0x00
+SUBTYPE_DATA_SPIFFS = 0x82  # also the type of a LittleFS partition
 
 
 class ImageError(Exception):
@@ -89,6 +92,7 @@ def assemble(
     app: Path,
     size: int,
     bootloader_offset: int = BOOTLOADER_OFFSET,
+    filesystem: Path | None = None,
 ):
     """Return ``(image, parts)`` for the given inputs and flash size in bytes."""
     table = read_file(partitions, "partition table")
@@ -104,6 +108,7 @@ def assemble(
     if app_entry is None:
         raise ImageError("partition table has no factory or ota_0 application partition")
     otadata = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_OTA,))
+    filesystem_entry = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_SPIFFS,))
 
     placements = [
         ("bootloader", bootloader_offset, read_file(bootloader, "bootloader"), None),
@@ -113,6 +118,18 @@ def assemble(
     if otadata is not None:
         placements.append(
             ("otadata", otadata["offset"], read_file(boot_app0, "OTA-data image"), otadata["size"])
+        )
+
+    if filesystem is not None:
+        if filesystem_entry is None:
+            raise ImageError("a file-system image was given but the partition table has none")
+        placements.append(
+            (
+                "filesystem",
+                filesystem_entry["offset"],
+                read_file(filesystem, "file-system image"),
+                filesystem_entry["size"],
+            )
         )
 
     for name in ("bootloader", "app"):
@@ -143,6 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--boot-app0", type=Path, required=True, help="OTA-data initial image")
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument(
+        "--filesystem",
+        type=Path,
+        help="file-system image for the SPIFFS/LittleFS data partition (default: left erased)",
+    )
+    parser.add_argument(
         "--chip",
         choices=sorted(BOOTLOADER_OFFSETS),
         default="esp32",
@@ -159,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
             args.app,
             args.size_mib << 20,
             BOOTLOADER_OFFSETS[args.chip],
+            args.filesystem,
         )
     except ImageError as error:
         print(f"make_flash_image: {error}", file=sys.stderr)

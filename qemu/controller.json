@@ -1,4 +1,6 @@
 {
-  "environment": "esp32dev",
-  "platform": "espressif32@8.0.0"
+  "environment": "controller",
+  "platform": "espressif32@8.0.0",
+  "chip": "esp32s3",
+  "flash_mib": 16
 }

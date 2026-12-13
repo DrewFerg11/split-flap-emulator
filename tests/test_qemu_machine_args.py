@@ -54,3 +54,19 @@ def test_an_unknown_chip_is_an_error_naming_the_choices(monkeypatch):
         qemu_chip()
     with pytest.raises(BackendError, match="no QEMU machine"):
         machine_arguments("esp8266", FLASH, PC_BIOS)
+
+
+def test_console_tests_are_skipped_on_a_chip_without_a_console_on_uart0(monkeypatch):
+    from split_flap_emulator.qemu_console import CONSOLE_UNAVAILABLE, missing_pieces
+
+    for name in ("SFEMU_QEMU_LAUNCHER", "SFEMU_QEMU_LIB", "SFEMU_QEMU_SRC", "SFEMU_FLASH_IMAGE"):
+        monkeypatch.setenv(name, "set")
+    monkeypatch.setenv("SFEMU_QEMU_CHIP", "esp32")
+    assert missing_pieces() == []
+    monkeypatch.setenv("SFEMU_QEMU_CHIP", "esp32s3")
+    assert missing_pieces() == [CONSOLE_UNAVAILABLE]
+    # A test that only watches the boot opts out of the console requirement.
+    assert missing_pieces(console=False) == []
+    # The requirement is in addition to unset pieces.
+    monkeypatch.delenv("SFEMU_QEMU_LIB")
+    assert missing_pieces() == ["SFEMU_QEMU_LIB", CONSOLE_UNAVAILABLE]

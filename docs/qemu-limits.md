@@ -9,9 +9,12 @@ limits shared by both modes.
 
 ## What it checks
 
-- **The real controller binary.** The flash image boots, prints its banner and
-  help text, and answers its console. A build that compiles but does not boot
-  is found here and not in native mode.
+- **The real controller binary.** The image is the firmware repository's
+  released ESP32-S3 controller build, checked against pinned checksums
+  (`qemu/controller-release.json`). It boots through the ROM and bootloader into
+  the application; once the firmware's console is on UART0 it will also print
+  its banner and help text and answer its console. A build that compiles but
+  does not boot is found here and not in native mode.
 - **The protocol end to end.** Enumeration, placement, pings, flap moves,
   homing and calibration run between the controller and the modules over the
   simulated bus, paced at the bus's baud rate.
@@ -27,9 +30,16 @@ limits shared by both modes.
 
 ## What it cannot check
 
-- **Controllers other than the ESP32 build.** Only the `esp32dev` controller
-  image runs. An ESP32-S3 controller is a deferred spike (plan step P11.1), and
-  USB console builds are P11.3.
+- **The controller's console and pins, for now.** The released S3 image runs, but
+  its release candidates put the console on USB-CDC, which QEMU does not model,
+  and the launcher's pin and UART callbacks exist only for the ESP32 machine.
+  The firmware plans a console on UART0 for its next controller release; until
+  then the tests that drive the controller skip on an S3 image, with that reason,
+  and the scenarios run in native mode. Pin observation on the S3 is still to be
+  solved.
+- **Other controller chips.** Only the ESP32-S3 controller is built and released
+  by the firmware repository. The ESP32 machine and its callbacks remain in the
+  launcher (`SFEMU_QEMU_CHIP=esp32`) for a controller image built for it.
 - **The PY32 module firmware as a binary.** The modules are the module
   firmware compiled for the host, not an emulated PY32 core. Peripheral timing
   and the PY32's own hardware limits are not exercised (plan step P11.2).
