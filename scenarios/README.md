@@ -16,6 +16,11 @@ homing and movement against the QEMU controller with native module processes.
 | `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, absolute virtual time `at_ms`, and `duration_ms` for `power_loss` (required) and `brownout` (default 10). |
 | `set_bus_noise` | Replace RX noise using a 32-bit `seed` and optional `drop_ppm`, `duplicate_ppm`, and `bit_flip_ppm` rates (0 to 1,000,000 each). Omitted rates are zero. |
 
+A module on the firmware's default settings homes and then moves on to flap 0,
+the blank (`foff` 8142 counts past the hall edge, `rest` 0), so after
+`N home` the controller reports `[N] at flap 0:` and not `[N] homed`. A scenario
+that wants homing alone sets `rest -1` first.
+
 Defaults are 30 wall-clock seconds per wait, a 20 virtual millisecond quiet
 period, and a flap tolerance of 0.25. Set `timeout_s`, `quiet_ms`, and
 `tolerance_flaps` at the top level to override them. Acceptance bands can

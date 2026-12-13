@@ -11,12 +11,14 @@ steps:
   - advance: 10
   - wait_settled:
   - assert_flap: {module: 1, flap: 0, tolerance_flaps: 0.5}
+  # A module homes and then moves on to flap 0, the blank, so the controller
+  # reports that move once the home is complete.
   - send: 1 home
-  - wait_for: "[1] homed"
+  - wait_for: "[1] at flap 0:"
   - send: 2 home
-  - wait_for: "[2] homed"
+  - wait_for: "[2] at flap 0:"
   - send: 3 home
-  - wait_for: "[3] homed"
+  - wait_for: "[3] at flap 0:"
   - send: 1 f 5
   - wait_for: "[1] at flap 5:"
   - send: 2 f 7

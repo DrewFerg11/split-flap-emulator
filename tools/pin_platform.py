@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Write a copy of a PlatformIO config with the unpinned platform line pinned.
+"""Write a copy of a PlatformIO config that builds on the emulator's platform version.
 
-The firmware's ``platformio.ini`` names ``platform = espressif32`` without a
+An older firmware's ``platformio.ini`` names ``platform = espressif32`` without a
 version, so the Arduino core and mbedTLS a build uses depend on the day it runs.
 The emulator pins the platform itself and builds from this derived copy, leaving
-the firmware tree untouched.
+the firmware tree untouched. A newer firmware pins the platform on that line
+itself; the copy then keeps it when it is the version the emulator expects.
 
-The substitution must match exactly one ``platform = espressif32`` line. A
-firmware change to that line (pinned, renamed, or duplicated) is therefore an
-error here, so a pin bump is reviewed instead of silently building something
-else.
+The config must hold exactly one ``platform = espressif32`` line. A firmware
+change to that line is therefore reviewed instead of silently building something
+else: a renamed or duplicated line is an error, and so is a firmware pinned to a
+different version than the emulator's (update ``qemu/controller.json`` once the
+new version has been reviewed). A trailing ``;`` comment on the line is kept.
 
 Usage: pin_platform.py SOURCE TARGET PLATFORM     (PLATFORM like espressif32@8.0.0)
 
@@ -23,14 +25,29 @@ import re
 import sys
 from pathlib import Path
 
-LINE = re.compile(r"(?m)^(platform\s*=\s*)espressif32[ \t]*$")
+LINE = re.compile(
+    r"(?m)^(platform\s*=\s*)espressif32(?:[ \t]*@[ \t]*(\d+\.\d+\.\d+))?([ \t]*(?:;.*)?)$"
+)
 
 
 def pin_platform(text: str, platform: str) -> str:
-    """Return ``text`` with its single unpinned platform line replaced."""
+    """Return ``text`` with its single platform line on the version ``platform``."""
     if not re.fullmatch(r"espressif32@\d+\.\d+\.\d+", platform):
         raise ValueError(f"platform must look like espressif32@X.Y.Z, got {platform!r}")
-    result, count = LINE.subn(lambda match: match.group(1) + platform, text)
+    wanted = platform.split("@", 1)[1]
+
+    def replace(match: re.Match) -> str:
+        found = match.group(2)
+        if found is None:
+            return match.group(1) + platform + match.group(3)
+        if found != wanted:
+            raise ValueError(
+                f"the firmware pins espressif32@{found} but the emulator builds {platform}; "
+                "review the firmware's platform and update qemu/controller.json"
+            )
+        return match.group(0)
+
+    result, count = LINE.subn(replace, text)
     if count != 1:
         raise ValueError(f"expected exactly one 'platform = espressif32' line, found {count}")
     return result

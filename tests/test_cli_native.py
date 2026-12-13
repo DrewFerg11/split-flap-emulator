@@ -190,7 +190,7 @@ def test_scheduled_sensor_or_motor_fault(tmp_path, kind, restore, verdict):
                     inject(restore),
                     Step("advance", 1_100),
                     Step("send", "1 home"),
-                    Step("wait_for", "[1] homed"),
+                    Step("wait_for", "[1] at flap 0:"),
                 ),
                 timeout_s=10,
             )
