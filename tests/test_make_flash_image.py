@@ -162,3 +162,34 @@ def test_the_chip_defaults_to_the_esp32_and_unknown_chips_are_refused(tmp_path):
     assert run(paths, explicit, "--chip", "esp32").returncode == 0
     assert default.read_bytes() == explicit.read_bytes()
     assert run(paths, tmp_path / "other.bin", "--chip", "esp8266").returncode == 2
+
+
+def test_nvs_settings_go_into_the_nvs_partition(tmp_path):
+    paths = write_inputs(tmp_path)
+    out = tmp_path / "flash.bin"
+    result = run(paths, out, "--nvs-u8", "sfnet", "radio_off", "1")
+    assert result.returncode == 0, result.stderr
+    image = out.read_bytes()
+    sys.path.insert(0, str(REPO_ROOT / "tools"))
+    import make_nvs
+
+    assert image[0x9000:0xE000] == make_nvs.nvs_u8_partition({"sfnet": {"radio_off": 1}}, 0x5000)
+    assert "nvs" in {part["name"] for part in json.loads(result.stdout)["parts"]}
+
+
+def test_without_nvs_settings_the_nvs_partition_stays_erased(tmp_path):
+    paths = write_inputs(tmp_path)
+    out = tmp_path / "flash.bin"
+    assert run(paths, out).returncode == 0
+    assert out.read_bytes()[0x9000:0xE000] == b"\xff" * 0x5000
+
+
+def test_nvs_settings_need_an_nvs_partition(tmp_path):
+    no_nvs = table(
+        entry("otadata", 1, 0, 0xE000, 0x2000),
+        entry("app0", 0, 0x10, 0x10000, 0x1E0000),
+    )
+    paths = write_inputs(tmp_path, partitions=no_nvs)
+    result = run(paths, tmp_path / "flash.bin", "--nvs-u8", "sfnet", "radio_off", "1")
+    assert result.returncode == 2
+    assert "no NVS partition" in result.stderr

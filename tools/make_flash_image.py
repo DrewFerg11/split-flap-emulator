@@ -29,6 +29,8 @@ import struct
 import sys
 from pathlib import Path
 
+import make_nvs
+
 # Where the second-stage bootloader is flashed, by chip.
 BOOTLOADER_OFFSETS = {"esp32": 0x1000, "esp32s3": 0x0}
 BOOTLOADER_OFFSET = BOOTLOADER_OFFSETS["esp32"]
@@ -43,6 +45,7 @@ TYPE_DATA = 0x01
 SUBTYPE_APP_FACTORY = 0x00
 SUBTYPE_APP_OTA_0 = 0x10
 SUBTYPE_DATA_OTA = 0x00
+SUBTYPE_DATA_NVS = 0x02
 SUBTYPE_DATA_SPIFFS = 0x82  # also the type of a LittleFS partition
 
 
@@ -93,8 +96,12 @@ def assemble(
     size: int,
     bootloader_offset: int = BOOTLOADER_OFFSET,
     filesystem: Path | None = None,
+    nvs_settings: dict[str, dict[str, int]] | None = None,
 ):
-    """Return ``(image, parts)`` for the given inputs and flash size in bytes."""
+    """Return ``(image, parts)`` for the given inputs and flash size in bytes.
+
+    ``nvs_settings`` (``{namespace: {key: u8}}``) is written into the table's NVS
+    partition; without it that partition is left erased, as on a new board."""
     table = read_file(partitions, "partition table")
     entries = parse_partition_table(table)
     for entry in entries:
@@ -109,6 +116,7 @@ def assemble(
         raise ImageError("partition table has no factory or ota_0 application partition")
     otadata = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_OTA,))
     filesystem_entry = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_SPIFFS,))
+    nvs_entry = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_NVS,))
 
     placements = [
         ("bootloader", bootloader_offset, read_file(bootloader, "bootloader"), None),
@@ -131,6 +139,15 @@ def assemble(
                 filesystem_entry["size"],
             )
         )
+
+    if nvs_settings:
+        if nvs_entry is None:
+            raise ImageError("NVS settings were given but the partition table has no NVS partition")
+        try:
+            nvs = make_nvs.nvs_u8_partition(nvs_settings, nvs_entry["size"])
+        except make_nvs.NvsError as error:
+            raise ImageError(f"cannot write the NVS settings: {error}") from error
+        placements.append(("nvs", nvs_entry["offset"], nvs, nvs_entry["size"]))
 
     for name in ("bootloader", "app"):
         data = next(p[2] for p in placements if p[0] == name)
@@ -165,6 +182,13 @@ def main(argv: list[str] | None = None) -> int:
         help="file-system image for the SPIFFS/LittleFS data partition (default: left erased)",
     )
     parser.add_argument(
+        "--nvs-u8",
+        nargs=3,
+        action="append",
+        metavar=("NAMESPACE", "KEY", "VALUE"),
+        help="write a one-byte setting into the NVS partition (repeatable)",
+    )
+    parser.add_argument(
         "--chip",
         choices=sorted(BOOTLOADER_OFFSETS),
         default="esp32",
@@ -173,6 +197,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size-mib", type=int, default=4, help="flash size (default 4)")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    nvs_settings: dict[str, dict[str, int]] = {}
+    try:
+        for namespace, key, value in args.nvs_u8 or []:
+            nvs_settings.setdefault(namespace, {})[key] = int(value, 0)
+    except ValueError as error:
+        print(f"make_flash_image: --nvs-u8 value: {error}", file=sys.stderr)
+        return 2
     try:
         image, parts = assemble(
             args.bootloader,
@@ -182,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             args.size_mib << 20,
             BOOTLOADER_OFFSETS[args.chip],
             args.filesystem,
+            nvs_settings or None,
         )
     except ImageError as error:
         print(f"make_flash_image: {error}", file=sys.stderr)
