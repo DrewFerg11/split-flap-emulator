@@ -1,0 +1,101 @@
+# Release / GitHub Release (plan P10.1): publish the GitHub release for the tag,
+# with the gate's evidence attached and notes that name the image, the firmware
+# and what was checked.
+#
+# This is a called workflow: Release / Gate calls it only after the gate and the
+# container publish have succeeded, and it has no other trigger. It never
+# creates or moves a tag: the tag must already exist and must still name the
+# commit that was gated, before and after the release is created. If the tag
+# moved, the release is deleted (the tag is left alone) and the job fails.
+#
+# A release candidate (or any 0.x version) is marked a pre-release. An existing
+# release for the tag is never overwritten: creating it fails.
+name: Release / GitHub Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      prerelease:
+        required: true
+        type: boolean
+      sha:
+        description: The commit that was gated.
+        required: true
+        type: string
+      image:
+        description: The published image name, without a tag.
+        required: true
+        type: string
+      digest:
+        description: The published image's digest.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ inputs.version }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      SHA: ${{ inputs.sha }}
+      IMAGE: ${{ inputs.image }}
+      DIGEST: ${{ inputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gate-evidence
+          path: evidence
+      - name: Write the notes and package the evidence
+        run: |
+          python3 -m zipfile -c gate-evidence.zip evidence
+          python3 tools/release.py notes \
+            --version "$VERSION" --tag "$TAG" --sha "$SHA" \
+            --image "$IMAGE:$VERSION" --digest "$DIGEST" \
+            --gate-run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --out notes.md
+      - name: Create the release
+        run: |
+          tag_commit() {
+            local type sha
+            read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object|"\(.type) \(.sha)"')
+            if [ "$type" = tag ]; then
+              sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)"
+            fi
+            echo "$sha"
+          }
+          if [ "$(tag_commit)" != "$SHA" ]; then
+            echo "::error::$TAG no longer names the gated commit $SHA"
+            exit 1
+          fi
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" gate-evidence.zip \
+            --title "Split-Flap Emulator $VERSION" \
+            --notes-file notes.md \
+            --verify-tag \
+            "${flags[@]}"
+          if [ "$(tag_commit)" != "$SHA" ]; then
+            gh release delete "$TAG" --yes
+            echo "::error::$TAG moved while the release was being created; the release was deleted"
+            exit 1
+          fi
+          echo "Published [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
