@@ -50,13 +50,27 @@ jobs:
     name: gate
     needs: check
     runs-on: ubuntu-24.04
-    environment: release
+    environment: release # required reviewer: the repo admin
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # the run's approval history
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
+      # The environment's required reviewers decide who may approve. Check that it
+      # was the owner, so that a reviewer added to the environment later cannot
+      # release without this failing.
+      - name: Check that the owner approved the gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          mkdir -p build/gate-evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > build/gate-evidence/approvals.json
+          python3 tools/release.py approvers --owner "$OWNER" --file build/gate-evidence/approvals.json
       # The QEMU library, as CI / QEMU restores it (same key; built on a miss).
       - id: qemu
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -30,6 +30,20 @@ Steps 3 and 4 are called workflows that run only if the gate succeeded, and
 they have no other trigger, so nothing is published without the approval and a
 passing gate.
 
+## Who can approve
+
+Only the repository owner. Three things enforce it, and the last one catches
+the others drifting:
+
+- Only admins can push `v*` tags, so only an admin can start a release.
+- The `release` environment's only required reviewer is the owner, and it
+  deploys only from `v*` tags.
+- The gate's first step reads the run's approval history from the API and fails
+  unless every approval of the environment is the owner's (and there is at least
+  one). So a reviewer added to the environment later cannot release without this
+  step failing. The approval record is kept in the gate's evidence
+  (`approvals.json`).
+
 ## What the gate checks
 
 - The firmware pin (`firmware.json`) is the released controller named in

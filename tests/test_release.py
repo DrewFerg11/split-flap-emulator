@@ -205,3 +205,54 @@ def test_a_failing_command_exits_two_with_a_message(tmp_path):
         text=True,
     )
     assert result.returncode == 2 and result.stderr.startswith("release: ")
+
+
+def approval(login: str, state: str = "approved", environment: str = "release") -> dict:
+    """One entry of the API's approval history, in the shape GitHub returns it."""
+    return {
+        "state": state,
+        "comment": "",
+        "user": {"login": login, "id": 1},
+        "environments": [{"id": 1, "name": environment, "can_admins_bypass": True}],
+    }
+
+
+def test_only_the_owner_may_have_approved_the_gate():
+    assert release.check_approvers([approval("DrewFerg11")], owner="DrewFerg11") == ["DrewFerg11"]
+    # GitHub logins are case-insensitive.
+    assert release.check_approvers([approval("drewferg11")], owner="DrewFerg11") == ["drewferg11"]
+    with pytest.raises(ReleaseError, match="approved by someone-else, not by DrewFerg11"):
+        release.check_approvers([approval("someone-else")], owner="DrewFerg11")
+    # One wrong approver is enough, even next to the owner's own approval.
+    with pytest.raises(ReleaseError, match="not by DrewFerg11"):
+        release.check_approvers(
+            [approval("DrewFerg11"), approval("someone-else")], owner="DrewFerg11"
+        )
+
+
+def test_a_gate_with_no_approval_or_a_rejection_is_refused():
+    with pytest.raises(ReleaseError, match="no approval of release"):
+        release.check_approvers([], owner="DrewFerg11")
+    with pytest.raises(ReleaseError, match="did not approve release: rejected"):
+        release.check_approvers([approval("DrewFerg11", state="rejected")], owner="DrewFerg11")
+    with pytest.raises(ReleaseError, match="not a list"):
+        release.check_approvers({"message": "Not Found"}, owner="DrewFerg11")
+
+
+def test_approvals_of_other_environments_are_not_counted():
+    other = approval("someone-else", environment="staging")
+    assert release.check_approvers([other, approval("DrewFerg11")], owner="DrewFerg11") == [
+        "DrewFerg11"
+    ]
+    with pytest.raises(ReleaseError, match="no approval of release"):
+        release.check_approvers([other], owner="DrewFerg11")
+
+
+def test_the_command_line_checks_a_saved_approval_history(tmp_path):
+    history = tmp_path / "approvals.json"
+    history.write_text(json.dumps([approval("DrewFerg11")]), encoding="utf-8")
+    command = [sys.executable, str(SCRIPT), "approvers", "--file", str(history)]
+    good = subprocess.run([*command, "--owner", "DrewFerg11"], capture_output=True, text=True)
+    assert good.returncode == 0 and json.loads(good.stdout) == {"approved_by": ["DrewFerg11"]}
+    bad = subprocess.run([*command, "--owner", "someone-else"], capture_output=True, text=True)
+    assert bad.returncode == 2 and "approved by DrewFerg11, not by someone-else" in bad.stderr

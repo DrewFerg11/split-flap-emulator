@@ -8,6 +8,11 @@
   release.py pin
       Check that firmware.json is pinned to the released controller that
       qemu/controller-release.json names, by tag and by commit.
+  release.py approvers --owner OWNER --file APPROVALS.json [--environment release]
+      Check the run's approval history (the API's list of approvals): at least one
+      approval of the environment, and every one by OWNER. The environment's
+      required reviewers already decide who may approve; this fails the gate if
+      that setting ever lets anyone else through.
   release.py summary --evidence DIR --tag TAG --sha SHA
       Write DIR/summary.md and DIR/summary.json from the gate's step results
       (DIR/steps.tsv).
@@ -92,6 +97,28 @@ def check_pin(manifest_path: Path, pin_path: Path) -> dict:
     return {"firmware_tag": manifest["tag"], "firmware_commit": manifest["commit"]}
 
 
+def check_approvers(approvals: object, *, owner: str, environment: str = "release") -> list[str]:
+    """The logins that approved ``environment``, if they are all ``owner``."""
+    if not isinstance(approvals, list):
+        raise ReleaseError("the approval history is not a list")
+    approvers = []
+    for approval in approvals:
+        names = [env.get("name") for env in approval.get("environments", [])]
+        if environment not in names:
+            continue
+        login = (approval.get("user") or {}).get("login", "")
+        if approval.get("state") != "approved":
+            raise ReleaseError(
+                f"{login or 'someone'} did not approve {environment}: {approval.get('state')}"
+            )
+        if login.lower() != owner.lower():
+            raise ReleaseError(f"{environment} was approved by {login}, not by {owner}")
+        approvers.append(login)
+    if not approvers:
+        raise ReleaseError(f"no approval of {environment} in the run's history")
+    return approvers
+
+
 def read_steps(evidence: Path) -> list[dict]:
     steps = []
     for line in (evidence / "steps.tsv").read_text(encoding="utf-8").splitlines():
@@ -169,6 +196,10 @@ def main(argv: list[str] | None = None) -> int:
         "--manifest", type=Path, default=REPO_ROOT / "qemu" / "controller-release.json"
     )
     pin.add_argument("--pin", type=Path, default=REPO_ROOT / "firmware.json")
+    approvers = commands.add_parser("approvers")
+    approvers.add_argument("--owner", required=True)
+    approvers.add_argument("--file", type=Path, required=True)
+    approvers.add_argument("--environment", default="release")
     summary = commands.add_parser("summary")
     summary.add_argument("--evidence", type=Path, required=True)
     summary.add_argument("--tag", required=True)
@@ -192,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
                         output.write(f"{key}={value}\n")
         elif args.command == "pin":
             print(json.dumps(check_pin(args.manifest, args.pin)))
+        elif args.command == "approvers":
+            approvals = json.loads(args.file.read_text(encoding="utf-8"))
+            found = check_approvers(approvals, owner=args.owner, environment=args.environment)
+            print(json.dumps({"approved_by": found}))
         elif args.command == "summary":
             data = write_summary(args.evidence, args.tag, args.sha)
             print(json.dumps({"passed": data["passed"]}))
