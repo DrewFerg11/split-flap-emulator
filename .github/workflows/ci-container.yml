@@ -38,6 +38,20 @@ jobs:
             echo "$found"
             exit 1
           fi
-      - name: The firmware is fetched and the module is built at run time
+      - name: The image runs a core scenario from an empty cache
         run: |
-          docker run --rm split-flap-emulator:ci build
+          # As on a clean machine: nothing is cached, so the run fetches the
+          # pinned firmware, builds the native wall and module, and runs the
+          # scenario. The container user is uid 1000, so the output directory
+          # must be writable by it (docs/container.md, "File ownership").
+          mkdir -p out && chmod 777 out
+          docker run --rm -v "$PWD/out:/out" split-flap-emulator:ci run \
+            /opt/sfemu/scenarios/three-modules.yaml \
+            --hardware /opt/sfemu/hardware/three-modules.yaml --out /out/run
+          python3 - <<'PY'
+          import json
+
+          report = json.load(open("out/run/report.json"))
+          assert report["status"] == "passed" and report["mode"] == "native", report
+          print("scenario", repr(report["scenario"]), "passed in", report["mode"], "mode")
+          PY
