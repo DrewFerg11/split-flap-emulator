@@ -100,7 +100,8 @@ controller image in the pinned QEMU with the same launcher and no changes:
 - The pin, UART and I2C callbacks of the launcher (`callbacks_t`, ABI above) are
   defined only in `hw/xtensa/esp32_picsimlab.c`, the `esp32-picsimlab` machine.
   The S3 machine has none, at the pinned commit and at the fork's head, so
-  the launcher cannot yet attach the bus, driver-enable or ENUM pins to an S3.
+  the launcher takes the bus from outside instead (see "The ESP32-S3 bus"
+  below).
 - The S3 controller's console is USB-CDC in the release candidates, which QEMU
   does not model, so its console lines are not on UART0. The firmware
   repository has said that its next controller release mirrors the console
@@ -117,7 +118,36 @@ controller image in the pinned QEMU with the same launcher and no changes:
   limitation.
 
 Running scenarios against an S3 controller needs the UART console above and
-pin observation (the previous point).
+the bus below.
+
+### The ESP32-S3 bus
+
+With `-M esp32s3` and `--modules` or `--native-modules`, the launcher
+(`s3.c`, `s3.h`) gets from the stock machine what the ESP32 library would call
+back with, using only symbols the unmodified library exports:
+
+- the two pins, driver-enable on GPIO4 and the ENUM head on GPIO7 (the S3
+  controller's defaults), from the GPIO model's named output lines, connected once
+  `qemu_init` has built the machine;
+- the bus UART's transmit bytes, from a socket chardev the launcher binds as the
+  **second** `-serial` (UART1). The first `-serial` is the console on UART0 and is
+  the caller's to give (`-serial null` if unused); the launcher refuses a command
+  line with any other number of them, because with none the bus would be taken for
+  the console;
+- received bytes, delivered with `qemu_chr_be_write` from the pump timer.
+
+Pins arrive at the instant the guest writes them. The transmit bytes are read
+later, so the glue reads the socket before it applies each pin change and each
+pump and stamps the bytes with the moment driver-enable last rose (`glue.c`,
+"Bytes from the stock S3 machine"). Everything else, the bus model, the native
+modules and the lockstep, is as for the ESP32.
+
+The controller image must not start its radio: the emulated chip has none, and the
+ROM's calibration then never finishes (`docs/spikes/s3-qemu-observation.md`).
+Released controller images before the firmware repository's radio-off setting
+do start it, so on them this path stalls before the first frame. Without it, the
+controller's boot-time enumeration places native modules (checked with a
+throwaway test build, not a release).
 
 ## Bus attachment
 
