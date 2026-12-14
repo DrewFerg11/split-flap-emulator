@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Detect bus noise and recover after it clears",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.142447329999996
+    },
+    {
+      "action": "set_bus_noise",
+      "step_seconds": 0.0001001589999987118
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.2173000001780565e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.006797214999998857
+    },
+    {
+      "action": "set_bus_noise",
+      "step_seconds": 0.00010806499999915786
+    },
+    {
+      "action": "send",
+      "step_seconds": 8.646999994255111e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.0060363569999992706
+    },
+    {
+      "action": "set_bus_noise",
+      "step_seconds": 0.0001159800000039013
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.337999996550934e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.006541685999998492
+    },
+    {
+      "action": "set_bus_noise",
+      "step_seconds": 9.679799999418037e-05
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.388000000687953e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.006824661999999648
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.328000002828958e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.01712107899999893
+    },
+    {
+      "action": "set_bus_noise",
+      "step_seconds": 0.00010212800000175548
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.2299999993010715e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.10164365800000041
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.994999997151808e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.0031855220000025497
+    }
+  ],
+  "moves": [],
+  "tolerances": {
+    "error_counts": 0,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

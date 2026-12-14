@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Enumerate two uneven rows",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.12072812999999627
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.1071000002971232e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.08599363600000487
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 4.228000001660348e-06
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 3.6069999964638555e-06
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 2.905999998858988e-06
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.00010527000000593034
+    }
+  ],
+  "moves": [],
+  "tolerances": {
+    "error_counts": 0,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Stall at low duty and recover at the normal duty",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.133736386999999
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.4576999994631024e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.02046131099999826
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.454000005679973e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.016649625999995976
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.918999998437812e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.09421458999999999
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.362000000592616e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.01659367500000286
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.979999999932261e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.016362261000004708
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.5509999938863075e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.15301736900000407
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.21615869800000098
+    }
+  ],
+  "moves": [
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": 13310,
+      "lead_counts": 600
+    }
+  ],
+  "tolerances": {
+    "error_counts": 0,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

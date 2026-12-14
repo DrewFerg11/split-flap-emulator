@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Calibrate one module across two drum revolutions",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.13477084699999864
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.1311999998042666e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.29341938999999684
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 5.220000005579095e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 7.715000002406214e-06
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.0439999996947336e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.029037666999997214
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.19371091800000073
+    }
+  ],
+  "moves": [],
+  "tolerances": {
+    "error_counts": 0,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}
