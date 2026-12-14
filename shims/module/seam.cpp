@@ -8,6 +8,7 @@
 #include <deque>
 
 #include "hw.h"
+#include "motion.h"
 #include "usart.h"
 
 namespace sfemu_seam {
@@ -48,6 +49,11 @@ bool g_led = false;
 void (*g_hall_isr)() = nullptr;
 uint8_t g_hall_fault = SFEMU_FAULT_HALL_RESTORE;
 int32_t g_encoder_origin = 0;
+/* The PY32's TIM3 counts in 16 bits and its hardware layer widens every read with
+ * motion::extend16. The seam keeps the same pair of values and does the same, so the firmware sees
+ * the wrap, and its limit (a read must come before 32768 counts), as it would on the chip. */
+int32_t g_encoder_count = 0;
+uint16_t g_encoder_last = 0;
 uint32_t g_pwm[3] = {0, 0, 0};
 
 /* The bus UART. */
@@ -299,6 +305,8 @@ void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step
       (resume->hall_fault == SFEMU_FAULT_HALL_HIGH || resume->hall_fault == SFEMU_FAULT_HALL_LOW))
     g_hall_fault = resume->hall_fault;
   g_encoder_origin = 0;
+  g_encoder_count = 0;
+  g_encoder_last = 0;
   g_pwm[1] = g_pwm[2] = 0;
   g_inputs.clear();
   g_faults.clear();
@@ -410,13 +418,24 @@ void enumOut(bool high) {
   }
 }
 
-void encInit() { g_encoder_origin = sfemu_drum_encoder_count(&g_module.drum); }
-
-int32_t encRaw() {
-  return (int32_t)((uint32_t)sfemu_drum_encoder_count(&g_module.drum) - (uint32_t)g_encoder_origin);
+static void encRebase() {
+  g_encoder_origin = sfemu_drum_encoder_count(&g_module.drum);
+  g_encoder_count = 0;
+  g_encoder_last = 0;
 }
 
-void encZero() { g_encoder_origin = sfemu_drum_encoder_count(&g_module.drum); }
+void encInit() { encRebase(); }
+
+int32_t encRaw() {
+  /* TIM3's counter: the low 16 bits of the travel since it was last zeroed. */
+  const uint16_t now =
+      (uint16_t)((uint32_t)sfemu_drum_encoder_count(&g_module.drum) - (uint32_t)g_encoder_origin);
+  g_encoder_count = motion::extend16(g_encoder_count, g_encoder_last, now);
+  g_encoder_last = now;
+  return g_encoder_count;
+}
+
+void encZero() { encRebase(); }
 
 void hallInit(void (*onFalling)()) { g_hall_isr = onFalling; }
 

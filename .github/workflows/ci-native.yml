@@ -80,10 +80,16 @@ jobs:
             SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
             # Run the checked-in scenarios again and compare each with its reviewed
             # baseline (scenarios/baselines, docs/scenario-baselines.md); drift fails
-            # the job. The 21 by 3 table is slow, so this job leaves it out: nothing runs it on a
-            # schedule yet. Run it with --include-slow; the release gate does.
+            # the job. The 21 by 3 table is slow, so this job leaves it out; the
+            # release gate and CI / Nightly run it (--include-slow).
             /tmp/native-wall/bin/python tools/check_baselines.py --build-info /tmp/native-identity.json \
               --out build/baseline-runs | tee build/baselines.md
+            # These have no baseline (scenarios/README.md), so each run itself must
+            # pass: the 16-bit PY32 encoder counter wrapping repeatedly, and a
+            # power loss and a brownout.
+            for name in py32-encoder-wrap power-loss-and-recovery; do
+              /tmp/native-wall/bin/sfemu run "scenarios/$name.yaml"                 --hardware hardware/three-modules.yaml --mode native                 --out "build/$name-run" --build-info /tmp/native-identity.json
+            done
           '
       - name: Baseline table
         if: always()

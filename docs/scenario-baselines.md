@@ -30,9 +30,8 @@ python tools/check_baselines.py --build-info build-info.json --reuse   # re-chec
 
 `CI / Native` runs this after the native scenario tests and fails the job on
 drift; the table goes in the job summary. The 21 by 3 table takes a few
-minutes, so it is skipped unless asked for (`--include-slow`), and nothing runs it on a
-schedule yet: it is checked by hand and by the release gate (plan step
-P10.1), and a nightly run is planned (P10.2). `--reuse`
+minutes, so it is skipped unless asked for (`--include-slow`); the release gate
+(plan step P10.1) and `CI / Nightly` ([nightly.md](nightly.md)) run it. `--reuse`
 compares the runs already in `--out` and runs nothing, so a drift can be looked at
 again without paying for the build and the run.
 

@@ -1,0 +1,103 @@
+schema: 1
+name: Encoder passes the PY32's 16-bit wrap repeatedly while moving and homing
+# The module's 16-bit encoder counter wraps every 6.04 revolutions at 10856
+# counts per revolution. Each pair of moves below is one revolution, so 20
+# pairs pass three wraps. The firmware must keep its position across every wrap,
+# and homing afterwards must still complete. The check is the reviewed baseline
+# (scenarios/baselines/py32-encoder-wrap.json): the modules do not land on flaps
+# within a fraction of a flap at this model fidelity, so a tight flap assertion
+# would only measure braking accuracy. A position lost across a wrap moves every
+# later signed error by thousands of counts, which the baseline reports as drift.
+timeout_s: 60
+steps:
+  - wait_for: selected module
+  - send: enum
+  - wait_for: 3 modules placed
+  - send: 1 home
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - wait_settled:
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - wait_settled:
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - send: 1 f 26
+  - wait_for: "[1] at flap 26:"
+  - send: 1 f 0
+  - wait_for: "[1] at flap 0:"
+  - wait_settled:
+  - send: 1 home
+  - wait_for: "[1] at flap 0:"
+  - wait_settled:
