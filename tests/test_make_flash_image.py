@@ -139,3 +139,26 @@ def test_table_without_application_is_refused(tmp_path):
     result = run(paths, tmp_path / "flash.bin")
     assert result.returncode == 2
     assert "no factory or ota_0" in result.stderr
+
+
+def test_esp32s3_bootloader_is_at_the_start_of_flash(tmp_path):
+    paths = write_inputs(tmp_path)
+    out = tmp_path / "flash.bin"
+    result = run(paths, out, "--chip", "esp32s3")
+    assert result.returncode == 0, result.stderr
+    image = out.read_bytes()
+    # The S3 boots its bootloader from offset 0; the table and app stay put.
+    assert image[0x0] == 0xE9 and image[0x1] == ord("B")
+    assert image[0x8000:0x8002] == b"\xaa\x50"
+    assert image[0x10000] == 0xE9
+    parts = {p["name"]: p["offset"] for p in json.loads(result.stdout)["parts"]}
+    assert parts["bootloader"] == 0 and parts["partition-table"] == 0x8000
+
+
+def test_the_chip_defaults_to_the_esp32_and_unknown_chips_are_refused(tmp_path):
+    paths = write_inputs(tmp_path)
+    default, explicit = tmp_path / "default.bin", tmp_path / "esp32.bin"
+    assert run(paths, default).returncode == 0
+    assert run(paths, explicit, "--chip", "esp32").returncode == 0
+    assert default.read_bytes() == explicit.read_bytes()
+    assert run(paths, tmp_path / "other.bin", "--chip", "esp8266").returncode == 2

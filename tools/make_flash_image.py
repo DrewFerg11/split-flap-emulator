@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Assemble a raw ESP32 flash image from the files a PlatformIO build produces.
+"""Assemble a raw ESP32 or ESP32-S3 flash image from the files a PlatformIO build produces.
 
 QEMU boots an ESP32 from a flash image the size of the real chip's flash. This
 script lays the second-stage bootloader, the partition table, the OTA-data
 initialiser and the application into an erased (0xFF) image of the chosen size.
 Where the application and the OTA-data initialiser go is read from the
 partition table itself, so the image follows whatever layout the build used;
-only the bootloader (0x1000) and the table (0x8000) sit at the ESP32's fixed
-offsets.
+only the bootloader and the table sit at the chip's fixed offsets: the table
+at 0x8000 on every chip, the bootloader at 0x1000 on the ESP32 and at 0x0 on
+the ESP32-S3 (``--chip``).
 
 Nothing is padded into the data partitions: an unwritten file-system partition
 reads as erased flash, exactly like a freshly flashed board.
@@ -26,7 +27,9 @@ import struct
 import sys
 from pathlib import Path
 
-BOOTLOADER_OFFSET = 0x1000
+# Where the second-stage bootloader is flashed, by chip.
+BOOTLOADER_OFFSETS = {"esp32": 0x1000, "esp32s3": 0x0}
+BOOTLOADER_OFFSET = BOOTLOADER_OFFSETS["esp32"]
 PARTITION_TABLE_OFFSET = 0x8000
 PARTITION_TABLE_SIZE = 0x1000
 ENTRY_SIZE = 32
@@ -79,7 +82,14 @@ def read_file(path: Path, what: str) -> bytes:
         raise ImageError(f"cannot read {what} {path}: {error}") from error
 
 
-def assemble(bootloader: Path, partitions: Path, boot_app0: Path, app: Path, size: int):
+def assemble(
+    bootloader: Path,
+    partitions: Path,
+    boot_app0: Path,
+    app: Path,
+    size: int,
+    bootloader_offset: int = BOOTLOADER_OFFSET,
+):
     """Return ``(image, parts)`` for the given inputs and flash size in bytes."""
     table = read_file(partitions, "partition table")
     entries = parse_partition_table(table)
@@ -96,7 +106,7 @@ def assemble(bootloader: Path, partitions: Path, boot_app0: Path, app: Path, siz
     otadata = find_entry(entries, TYPE_DATA, (SUBTYPE_DATA_OTA,))
 
     placements = [
-        ("bootloader", BOOTLOADER_OFFSET, read_file(bootloader, "bootloader"), None),
+        ("bootloader", bootloader_offset, read_file(bootloader, "bootloader"), None),
         ("partition-table", PARTITION_TABLE_OFFSET, table, PARTITION_TABLE_SIZE),
         ("app", app_entry["offset"], read_file(app, "application"), app_entry["size"]),
     ]
@@ -132,12 +142,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--partitions", type=Path, required=True)
     parser.add_argument("--boot-app0", type=Path, required=True, help="OTA-data initial image")
     parser.add_argument("--app", type=Path, required=True)
+    parser.add_argument(
+        "--chip",
+        choices=sorted(BOOTLOADER_OFFSETS),
+        default="esp32",
+        help="chip the image is for; sets the bootloader offset (default esp32)",
+    )
     parser.add_argument("--size-mib", type=int, default=4, help="flash size (default 4)")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         image, parts = assemble(
-            args.bootloader, args.partitions, args.boot_app0, args.app, args.size_mib << 20
+            args.bootloader,
+            args.partitions,
+            args.boot_app0,
+            args.app,
+            args.size_mib << 20,
+            BOOTLOADER_OFFSETS[args.chip],
         )
     except ImageError as error:
         print(f"make_flash_image: {error}", file=sys.stderr)
