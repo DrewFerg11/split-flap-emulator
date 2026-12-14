@@ -297,7 +297,16 @@ static void test_each_module_homes_against_its_own_hall_edge(void) {
   TEST_CHECK(rig.enumerate(false).size() == MODULES);
   rig.run_until(rig.now() + 5 * MS);
 
-  /* Home with the firmware's own default duties. */
+  /* Home with the firmware's own default duties. Only homing is under test, so
+   * turn off the defaults that make a module travel on to the blank flap
+   * afterwards (flap 0 is the hall edge; there is no rest flap). */
+  for (uint8_t address = 1; address <= MODULES; address++) {
+    const sfbus::SetMsg settings[] = {{sfbus::K_FOFF, 0}, {sfbus::K_REST, -1}};
+    for (const sfbus::SetMsg &setting : settings) {
+      REQUIRE(rig.exchange(address, sfbus::C_SET, &setting, sizeof(setting)) != nullptr);
+      rig.run_until(rig.now() + 2 * MS);
+    }
+  }
   for (uint8_t address = 1; address <= MODULES; address++) {
     const Reply *reply = rig.exchange(address, sfbus::C_HOME);
     REQUIRE(reply != nullptr);

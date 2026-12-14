@@ -297,8 +297,13 @@ std::string render(const World &world) {
 }
 
 /* The whole scripted run: enumerate, ping, status, home. checks asserts as
- * it goes; the second pass of the determinism test runs it without. */
-std::string run_scenario(bool checks) {
+ * it goes; the second pass of the determinism test runs it without.
+ *
+ * By default only homing is under test, so the two compiled defaults that make
+ * a module travel on after homing (flap 0 is the blank, 39 flaps past the hall
+ * edge: foff 8142, rest 0) are turned off. With firmware_defaults the module
+ * keeps them, as it does out of the box. */
+std::string run_scenario(bool checks, bool firmware_defaults = false) {
   World world;
   world.start(HARDWARE, SCENARIO_SEED);
   uint32_t uid[3];
@@ -380,6 +385,15 @@ std::string run_scenario(bool checks) {
   }
   world.run_until(world.t + 2 * MS);
 
+  if (!firmware_defaults) {
+    const sfbus::SetMsg settings[] = {{sfbus::K_FOFF, 0}, {sfbus::K_REST, -1}};
+    for (const sfbus::SetMsg &setting : settings) {
+      reply = world.exchange(5, sfbus::C_SET, &setting, sizeof(setting));
+      REQUIRE(reply != nullptr);
+      world.run_until(world.t + 2 * MS);
+    }
+  }
+
   /* Home, with the firmware's own default duties (slow 20 %, home 25 %). */
   reply = world.exchange(5, sfbus::C_HOME);
   REQUIRE(reply != nullptr);
@@ -387,8 +401,8 @@ std::string run_scenario(bool checks) {
     sfbus::Status s;
     memcpy(&s, reply->frame.data, sizeof(s));
     TEST_CHECK(s.mode == sfbus::M_HOMING);
-    /* Nothing was set, so the module still runs its compiled defaults. */
-    TEST_CHECK(s.flags & sfbus::F_FRESH);
+    /* Only the homing-alone run has sent a SET; the default run is still fresh. */
+    TEST_CHECK(!!(s.flags & sfbus::F_FRESH) == firmware_defaults);
   }
 
   sfbus::Status done = {};
@@ -400,7 +414,12 @@ std::string run_scenario(bool checks) {
     homed = done.mode == sfbus::M_IDLE && (done.flags & sfbus::F_HOMED);
   }
   TEST_CHECK(homed);
-  if (checks && homed) {
+  if (checks && homed && firmware_defaults) {
+    /* The module homed and then moved on to its rest flap, so it ends having
+     * finished a move, not at the hall edge. */
+    TEST_CHECK(done.stop == sfbus::R_DONE);
+    TEST_CHECK(done.peakmA > 0 && done.peakmA < 2000);
+  } else if (checks && homed) {
     TEST_CHECK(done.stop == sfbus::R_HOMED);
     TEST_CHECK(done.flapX100 >= 0);
     TEST_CHECK(done.peakmA > 0 && done.peakmA < 2000);
@@ -444,6 +463,10 @@ static void test_module_answers_on_the_bus_and_homes_against_the_model(void) {
   const size_t first_off = trace.find(" 4 0\n");
   TEST_CHECK(first_off != std::string::npos &&
              trace.find(" 4 0\n", first_off + 1) != std::string::npos);
+}
+
+static void test_a_module_on_its_defaults_homes_and_travels_on_to_the_blank(void) {
+  run_scenario(true, true);
 }
 
 static void test_the_same_scenario_replays_identically(void) {
@@ -521,6 +544,8 @@ static void test_a_reset_keeps_the_drum_turning(void) {
 
 TEST_LIST = {{"module answers on the bus and homes against the model",
               test_module_answers_on_the_bus_and_homes_against_the_model},
+             {"a module on its defaults homes and travels on to the blank",
+              test_a_module_on_its_defaults_homes_and_travels_on_to_the_blank},
              {"the same scenario replays identically", test_the_same_scenario_replays_identically},
              {"module is silent while ENUM_IN is low", test_module_is_silent_while_enum_in_is_low},
              {"a reset keeps the drum turning", test_a_reset_keeps_the_drum_turning},

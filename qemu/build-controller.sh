@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Build the controller firmware for the `esp32dev` environment at the commit in
-# firmware.json and assemble the flash image QEMU boots (plan phase P8.2): 4 MiB for
-# an ESP32 unless controller.json names another `chip` and `flash_mib`.
+# Build the controller firmware from source, for the environment named in
+# controller.json, at the commit in firmware.json, and assemble the flash image
+# QEMU boots (plan phase P8.2): 4 MiB for an ESP32 unless controller.json names
+# another `chip` and `flash_mib`.
+#
+# CI does not use this script: it boots the firmware repository's released
+# image (tools/fetch_controller_release.py). This is for trying a controller
+# change that is not released yet; it needs PlatformIO and a lot of downloads.
 #
 # The firmware tree is fetched by tools/fetch_firmware.py and is never
 # modified; PlatformIO builds in it, and its outputs land in the tree's own

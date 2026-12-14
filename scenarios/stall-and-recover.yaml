@@ -14,5 +14,5 @@ steps:
   - send: 1 set home 25
   - wait_for: "[1] saved"
   - send: 1 home
-  - wait_for: "[1] homed"
+  - wait_for: "[1] at flap 0:"
   - wait_settled:

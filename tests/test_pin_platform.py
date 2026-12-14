@@ -25,9 +25,23 @@ def test_the_single_line_is_pinned_and_nothing_else_changes():
     assert result == INI.replace("= espressif32", "= espressif32@8.0.0")
 
 
-def test_an_already_pinned_line_is_an_error():
-    with pytest.raises(ValueError, match="found 0"):
+def test_a_line_the_firmware_pinned_to_the_same_version_is_kept_as_it_is():
+    pinned = INI.replace("= espressif32", "= espressif32 @ 8.0.0")
+    assert pin_platform(pinned, "espressif32@8.0.0") == pinned
+
+
+def test_a_line_the_firmware_pinned_to_another_version_is_an_error():
+    with pytest.raises(ValueError, match=r"firmware pins espressif32@6\.9\.0"):
         pin_platform(INI.replace("espressif32", "espressif32@6.9.0"), "espressif32@8.0.0")
+
+
+def test_a_trailing_comment_survives_pinning():
+    text = "[esp32]\nplatform = espressif32   ; keep the core\n"
+    assert pin_platform(text, "espressif32@8.0.0") == (
+        "[esp32]\nplatform = espressif32@8.0.0   ; keep the core\n"
+    )
+    commented = "[esp32]\nplatform = espressif32 @ 8.0.0   ; 9.x drops a header\n"
+    assert pin_platform(commented, "espressif32@8.0.0") == commented
 
 
 def test_two_unpinned_lines_are_an_error():
