@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Three modules under QEMU",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.13375895300000096
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.0139000000464193e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.09829020200000116
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 4.046999997342482e-06
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 3.2360000012943146e-06
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 3.276000001051216e-06
+    },
+    {
+      "action": "advance",
+      "step_seconds": 0.001366930999999738
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.00010985799999829737
+    },
+    {
+      "action": "assert_flap",
+      "step_seconds": 0.00010632200000060266
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.423999999645048e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2112664500000001
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.391999999522113e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.21799604799999983
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.721000000846743e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2048684139999999
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.0409999989019525e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.11702564999999865
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.660999999435035e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.0910495030000007
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.788999998339705e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.08972187100000184
+    }
+  ],
+  "moves": [
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": 13296,
+      "lead_counts": 600
+    },
+    {
+      "module": 2,
+      "flap": 0,
+      "error_counts": 13029,
+      "lead_counts": 600
+    },
+    {
+      "module": 3,
+      "flap": 0,
+      "error_counts": 13152,
+      "lead_counts": 600
+    },
+    {
+      "module": 1,
+      "flap": 5,
+      "error_counts": 11953,
+      "lead_counts": 600
+    },
+    {
+      "module": 2,
+      "flap": 7,
+      "error_counts": 7881,
+      "lead_counts": 600
+    },
+    {
+      "module": 3,
+      "flap": 12,
+      "error_counts": 11669,
+      "lead_counts": 600
+    }
+  ],
+  "tolerances": {
+    "error_counts": 200,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

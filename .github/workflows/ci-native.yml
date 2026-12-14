@@ -63,9 +63,12 @@ jobs:
             set -euo pipefail
             python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
             cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            # A pin without the cooperative controller entry point cannot be
+            # checked here, and a pull request must not pass because nothing was
+            # checked, so this fails instead of skipping.
             if [ ! -f build/release/firmware/firmware/controller/lib/sfctl/src/bench.h ]; then
-              echo "Native wall unavailable at the current firmware pin"
-              exit 0
+              echo "::error::The pinned firmware has no cooperative controller entry point, so the native wall cannot be checked."
+              exit 1
             fi
             cmake --build build/release --target sfemu-native-wall sfemu-module test-controller-bench
             ctest --test-dir build/release -R "test-controller-bench|native-wall-console" --output-on-failure
@@ -75,7 +78,19 @@ jobs:
             export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
             /tmp/native-wall/bin/python tools/build_info.py --fetch /tmp/native-source.json --compiler gcc --out /tmp/native-identity.json
             SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
+            # Run the checked-in scenarios again and compare each with its reviewed
+            # baseline (scenarios/baselines, docs/scenario-baselines.md); drift fails
+            # the job. The 21 by 3 table is slow, so this job leaves it out: nothing runs it on a
+            # schedule yet. Run it with --include-slow; the release gate does.
+            /tmp/native-wall/bin/python tools/check_baselines.py --build-info /tmp/native-identity.json \
+              --out build/baseline-runs | tee build/baselines.md
           '
+      - name: Baseline table
+        if: always()
+        run: |
+          if [ -f build/baselines.md ]; then
+            { echo "### Native regression baselines"; cat build/baselines.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # Performance and stability of a 21-row wall of real module processes
   # (plan P10.4). The floors are loose on purpose: shared runners vary, so
