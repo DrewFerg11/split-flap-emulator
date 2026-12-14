@@ -33,6 +33,10 @@ the controller.
 3. **Recommendation:** keep the observation design, and ask the firmware
    repository for a way to start the controller with the radio off, which the QEMU
    image builder can set. Details and fallbacks below.
+4. **Follow-up, confirmed:** the firmware repository supplied a throwaway test
+   build that skips the radio start (firmware issue #102). On the stock S3
+   machine it reaches its bus, and with native modules attached it enumerates
+   all three of them. See "Follow-up: the no-radio test build".
 
 ## What was found
 
@@ -93,15 +97,61 @@ same result with each switched off) and watching the wrong pins (the probe saw
 every pin of the first bank). A single-core run (`-smp 1`) crashed QEMU, so the
 machine needs both cores.
 
-## What was not tested
+## Follow-up: the no-radio test build
 
-- Capture of real UART1 transmit bytes, and how late the main-loop handler sees
-  them. (The existing ESP32 attachment already treats a frame's bytes as
-  arriving at one instant, so precision here matters less than for pins.)
-- Receive injection, and the `-icount` lockstep with native modules that the
-  launcher uses today.
-- Whether the guest, once past the radio, reaches the bus. It may meet the next
-  obstacle there.
+The firmware repository answered the request (its issue #102) with a throwaway
+test build from its `main` (`835e5bb`, environment `controller`) in which the
+network task never starts the radio. It is not a release, and its files are not
+in this repository. The same probe, on the same stock machine, saw:
+
+- driver-enable (GPIO4) and the ENUM head (GPIO7) initialised low at about
+  3.0 s of virtual time;
+- GPIO4 high at 3.325 s, then `a5 ff 10 00 4c 30` on UART1 (an unassign
+  broadcast), then GPIO4 low, and the same frame again;
+- GPIO7 high at 3.391 s, after the firmware's 50 ms wait;
+- two discovery frames, each framed by GPIO4 high and low.
+
+That is the sequence in the firmware's enumeration, so the radio start was the
+blocker, and nothing else needed patching. With the launcher's S3 backend
+(`qemu/s3.c`) attached to three native modules, the controller's boot-time
+enumeration completes: it assigns addresses 1, 2 and 3 to the three modules'
+UIDs, and each module then answers 19 polls. Run with
+`-icount shift=3,sleep=off`, 40 s of virtual time pass in about 30 s of wall
+time.
+
+How the backend gets what the ESP32 library would have called back with:
+
+- **Pins** arrive synchronously, on the guest's virtual clock, from the GPIO
+  model's named output lines.
+- **Transmit bytes** are written by the guest into a socket chardev and read
+  later, so their time is inferred. The glue reads the socket before it applies
+  every pin change and every pump, and stamps what it finds with the moment
+  driver-enable last rose. The guest writes a frame between raising and dropping
+  driver-enable and the emulated UART takes the bytes at once, so this is the time
+  the ESP32 library would have reported; and reading before a falling edge keeps
+  the edge from overtaking the frame.
+- **Received bytes** go in through `qemu_chr_be_write`, from the pump timer on
+  QEMU's main loop.
+
+### What the test build could not show
+
+- **The console.** This build prints nothing on UART0 after the boot log, and
+  commands sent to UART0 caused no bus traffic: after enumeration only the
+  periodic polls continue. The rc.3 image mirrored its console to UART0. Scenarios
+  drive the controller through the console, so a move or a home could not be
+  tried. The firmware repository has been asked (issue #102).
+- **LittleFS** still logs `mount failed (-84)` on every boot. It is unrelated.
+
+## What is still not tested
+
+- **A move and a home on the S3 in QEMU.** They need the console on UART0 (above).
+- **The timing of transmit bytes against the chip.** The backend stamps them at
+  the rising edge of driver-enable, as the ESP32 attachment effectively does; how
+  close that is to the S3's real UART was not measured, and a controller that
+  drops driver-enable early cannot be detected in QEMU mode (`attach.h`).
+- **Replays.** Two runs with the same seed were not compared byte for byte.
+- **A released image.** Everything above used the throwaway build; the real
+  setting comes in a later controller release.
 
 ## Options
 
@@ -124,10 +174,11 @@ machine needs both cores.
    radio? Once it can, the QEMU image builder sets it. If the setting cannot be
    persisted in a place our image builder can write (NVS or the file system), say
    where it can.
-3. **Then finish the prototype:** attach the S3 backend to the real bus model,
-   run `enum` against native modules in QEMU, and check the transmit timing and
-   injection that this spike did not reach. Re-enable the console tests on an S3
-   image (`missing_pieces`) once that works.
+3. **Then finish the prototype.** Done for enumeration: `qemu/s3.c` attaches the
+   stock S3 machine to the real bus model (above). What remains is a move and a
+   home, which need the console, and re-enabling the S3 console tests
+   (`missing_pieces`) once a release has both the radio-off setting and the
+   console on UART0.
 4. If the firmware cannot offer (2), take option D and rewrite #45.
 
 Separately, the released image reports a LittleFS mount failure ("Corrupted dir
