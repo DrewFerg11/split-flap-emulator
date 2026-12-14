@@ -138,3 +138,52 @@ def test_every_baseline_file_is_in_the_index():
     indexed = {entry["scenario"] for entry in driver.load_index(driver.INDEX)}
     on_disk = {path.stem for path in driver.INDEX.parent.glob("*.json")} - {"index"}
     assert on_disk == indexed
+
+
+def test_reuse_checks_the_existing_runs_and_runs_nothing(tmp_path):
+    (tmp_path / "fast-one").mkdir()
+    (tmp_path / "fast-one" / "report.json").write_text("{}", encoding="utf-8")
+
+    def must_not_run(*args):
+        raise AssertionError("--reuse must not run a scenario")
+
+    results = driver.check_all(
+        ENTRIES,
+        out=tmp_path,
+        build_info=Path("id.json"),
+        include_slow=False,
+        only=["fast-one", "fast-two"],
+        reuse=True,
+        run=must_not_run,
+        check=lambda run_dir, baseline: (1, "moves[1].error_counts: expected 1, observed 9"),
+        root=Path("root"),
+    )
+    assert [(r["scenario"], r["status"]) for r in results] == [
+        ("fast-one", "drift"),
+        ("fast-two", "error"),
+    ]
+    assert "no run in" in results[1]["detail"]
+    assert driver.exit_status(results) == 2
+
+
+def test_a_comparison_the_tool_could_not_make_is_an_error_not_drift(tmp_path):
+    # The real comparison tool, on a directory with no run in it, exits 2.
+    status, text = driver.check_run(tmp_path, driver.paths(driver.load_index(driver.INDEX)[0])[2])
+    assert status == 2 and "report.json" in text
+    results = driver.check_all(
+        ENTRIES[:1],
+        out=Path("runs"),
+        build_info=Path("id.json"),
+        include_slow=False,
+        only=None,
+        run=lambda *args: 0,
+        check=lambda run_dir, baseline: (status, text),
+        root=Path("root"),
+    )
+    assert results[0]["status"] == "error" and driver.exit_status(results) == 2
+
+
+def test_naming_scenarios_selects_exactly_those_in_index_order():
+    results, ran = check_all(only=["fast-two", "fast-one"])
+    assert [r["scenario"] for r in results] == ["fast-one", "fast-two"]
+    assert ran == ["fast-one", "fast-two"]

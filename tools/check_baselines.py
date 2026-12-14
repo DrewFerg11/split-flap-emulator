@@ -8,13 +8,17 @@ run is checked with ``tools/compare_baseline.py``. The result is a table; CI
 puts it in the job summary.
 
 Slow scenarios (the 21 by 3 table takes minutes) are skipped unless
-``--include-slow`` is given.
+``--include-slow`` is given or the scenario is named with ``--only``.
+
+``--reuse`` compares the runs already in ``--out`` with their baselines and runs
+nothing, so a drift can be looked at again without paying for the build and the
+run.
 
 The native wall and module programs come from ``SFEMU_NATIVE_WALL`` and
 ``SFEMU_MODULE``, as for ``sfemu run --mode native``.
 
 Usage: check_baselines.py --build-info FILE [--out DIR] [--include-slow]
-           [--only NAME ...] [--index FILE]
+           [--only NAME ...] [--reuse] [--index FILE]
 
 Exit codes: 0 when every checked scenario matches its baseline, 1 when one has
 drifted, 2 when a scenario could not be run or compared.
@@ -107,21 +111,29 @@ def check_all(
     build_info: Path,
     include_slow: bool,
     only: list[str] | None,
+    reuse: bool = False,
     run: Callable[[Path, Path, Path, Path], int] = run_scenario,
     check: Callable[[Path, Path], tuple[int, str]] = check_run,
     root: Path = REPO_ROOT,
 ) -> list[dict]:
     results = []
-    for entry in entries:
+    # Naming scenarios with --only selects just those, in index order.
+    for entry in [e for e in entries if not only or e["scenario"] in only]:
         name = entry["scenario"]
-        if only and name not in only:
-            continue
         if entry["slow"] and not include_slow and not only:
             results.append({"scenario": name, "status": "skipped", "detail": "slow"})
             continue
         scenario, hardware, baseline = paths(entry, root)
         run_dir = out / name
-        status = run(scenario, hardware, run_dir, build_info)
+        if reuse:
+            if not (run_dir / "report.json").is_file():
+                results.append(
+                    {"scenario": name, "status": "error", "detail": f"no run in {run_dir}"}
+                )
+                continue
+            status = 0
+        else:
+            status = run(scenario, hardware, run_dir, build_info)
         if status != 0:
             results.append(
                 {"scenario": name, "status": "error", "detail": f"the run exited with {status}"}
@@ -153,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "build" / "baseline-runs")
     parser.add_argument("--index", type=Path, default=INDEX)
     parser.add_argument("--include-slow", action="store_true")
+    parser.add_argument(
+        "--reuse", action="store_true", help="check the runs already in --out; run nothing"
+    )
     parser.add_argument("--only", nargs="+", metavar="NAME", help="check only these scenarios")
     args = parser.parse_args(argv)
     try:
@@ -167,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             build_info=args.build_info,
             include_slow=args.include_slow,
             only=args.only,
+            reuse=args.reuse,
         )
     except ValueError as error:
         print(f"check_baselines: {error}", file=sys.stderr)

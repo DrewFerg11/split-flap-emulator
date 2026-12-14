@@ -80,7 +80,8 @@ jobs:
             SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json /tmp/native-wall/bin/pytest tests/test_cli_native.py -v
             # Run the checked-in scenarios again and compare each with its reviewed
             # baseline (scenarios/baselines, docs/scenario-baselines.md); drift fails
-            # the job. The 21 by 3 table is slow and is left to a scheduled run.
+            # the job. The 21 by 3 table is slow, so this job leaves it out: nothing runs it on a
+            # schedule yet. Run it with --include-slow; the release gate does.
             /tmp/native-wall/bin/python tools/check_baselines.py --build-info /tmp/native-identity.json \
               --out build/baseline-runs | tee build/baselines.md
           '
