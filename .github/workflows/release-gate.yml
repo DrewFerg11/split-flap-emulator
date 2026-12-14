@@ -1,0 +1,124 @@
+# Release gate (plan P10.1). A release starts when the maintainer pushes a
+# semantic-version tag from main (vX.Y.Z, or vX.Y.Z-rc.N for a release
+# candidate); no workflow creates tags, and only repository admins can push
+# v* tags (the "release tags" ruleset).
+#
+#   check            the tag has the release format and its commit is on main
+#   gate             waits for the admin's approval (the `release` environment,
+#                    which only deploys from v* tags), then runs the checks in
+#                    tools/run_release_gate.sh against the tagged commit and
+#                    keeps the results as an artifact
+#   container        Release / Container: build, smoke-test and publish the image
+#   github-release   Release / GitHub Release: publish the release with the
+#                    gate's evidence
+#
+# The last two are called workflows that run only after `gate` succeeds, so
+# nothing is published without the approval and a passing gate. A release
+# candidate publishes as a pre-release: the image gets its own tag and not
+# `latest`, and the GitHub release is marked a pre-release.
+name: Release / Gate
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tag and origin/main, to tell whether the tag is on main
+          persist-credentials: false
+      - id: tag
+        run: python3 tools/release.py tag "$GITHUB_REF_NAME" --github-output
+
+  gate:
+    name: gate
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: release # required reviewer: the repo admin
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # the run's approval history
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      # The environment's required reviewers decide who may approve. Check that it
+      # was the owner, so that a reviewer added to the environment later cannot
+      # release without this failing.
+      - name: Check that the owner approved the gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          mkdir -p build/gate-evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > build/gate-evidence/approvals.json
+          python3 tools/release.py approvers --owner "$OWNER" --file build/gate-evidence/approvals.json
+      # The QEMU library, as CI / QEMU restores it (same key; built on a miss).
+      - id: qemu
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/qemu
+          key: qemu-${{ runner.os }}-${{ hashFiles('qemu/qemu.json', 'qemu/build.sh', 'qemu/abi.json', 'Dockerfile.dev') }}
+      - if: steps.qemu.outputs.cache-hit != 'true'
+        run: bash tools/dev.sh bash qemu/build.sh
+      - name: Run the gate's checks
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: bash tools/dev.sh bash tools/run_release_gate.sh build/gate-evidence "$TAG" "$SHA"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f build/gate-evidence/summary.md ]; then
+            cat build/gate-evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gate-evidence
+          path: build/gate-evidence
+          if-no-files-found: error
+
+  container:
+    name: container
+    needs: [check, gate]
+    uses: ./.github/workflows/release-container.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
+      sha: ${{ needs.check.outputs.sha }}
+    permissions:
+      contents: read
+      packages: write
+
+  github-release:
+    name: github release
+    needs: [check, gate, container]
+    uses: ./.github/workflows/release-github.yml
+    with:
+      tag: ${{ github.ref_name }}
+      version: ${{ needs.check.outputs.version }}
+      prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
+      sha: ${{ needs.check.outputs.sha }}
+      image: ${{ needs.container.outputs.image }}
+      digest: ${{ needs.container.outputs.digest }}
+    permissions:
+      contents: write

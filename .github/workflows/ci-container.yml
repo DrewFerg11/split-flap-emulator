@@ -22,36 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: docker build -t split-flap-emulator:ci .
-      - name: The tool runs and validates a checked-in scenario
-        run: |
-          docker run --rm split-flap-emulator:ci --version
-          docker run --rm split-flap-emulator:ci validate /opt/sfemu/scenarios/three-modules.yaml
-      - name: The image holds no firmware and no firmware-linked build
-        run: |
-          # find exits 1 when it meets a directory the image user cannot read,
-          # which says nothing about firmware, so the check reads its output
-          # and ignores its status. The earlier steps already ran the image.
-          found="$(docker run --rm --entrypoint sh split-flap-emulator:ci -c \
-            'find / -xdev \( -name node.cpp -o -name sfemu-module -o -name sfemu-native-wall -o -name bench.h \) 2>/dev/null || true')"
-          if [ -n "$found" ]; then
-            echo "::error::firmware or a firmware-linked build is inside the image:"
-            echo "$found"
-            exit 1
-          fi
-      - name: The image runs a core scenario from an empty cache
-        run: |
-          # As on a clean machine: nothing is cached, so the run fetches the
-          # pinned firmware, builds the native wall and module, and runs the
-          # scenario. The container user is uid 1000, so the output directory
-          # must be writable by it (docs/container.md, "File ownership").
-          mkdir -p out && chmod 777 out
-          docker run --rm -v "$PWD/out:/out" split-flap-emulator:ci run \
-            /opt/sfemu/scenarios/three-modules.yaml \
-            --hardware /opt/sfemu/hardware/three-modules.yaml --out /out/run
-          python3 - <<'PY'
-          import json
-
-          report = json.load(open("out/run/report.json"))
-          assert report["status"] == "passed" and report["mode"] == "native", report
-          print("scenario", repr(report["scenario"]), "passed in", report["mode"], "mode")
-          PY
+      # The same checks Release / Container runs before it publishes: the tool runs,
+      # the image holds no firmware, and a core scenario runs from an empty cache
+      # (nothing cached, as on a clean machine). One script, so the two cannot drift.
+      - name: Smoke-test the image
+        run: bash tools/container-smoke.sh split-flap-emulator:ci
