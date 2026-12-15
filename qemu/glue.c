@@ -33,6 +33,9 @@ static struct {
   bool timer_ready;
   bool timer_armed;
   vclock_time_t timer_at;
+  /* When driver-enable last went high: the time stamped on the bytes read
+   * while it is still high (S3 only). */
+  vclock_time_t driver_on_at;
   sfemu_scenario_control scenario;
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
@@ -45,6 +48,31 @@ static vclock_time_t now_ns(void) {
 }
 
 static void on_timer(void *opaque);
+
+/* Bytes from the stock S3 machine. The ESP32 library calls back for every byte
+ * the guest writes, at the instant it writes it. The stock S3 machine does not:
+ * the guest's UART writes into a chardev socket, and the glue reads it. A read
+ * is exact about order but not about time, so the time is inferred. The guest
+ * writes a whole frame between raising and dropping driver-enable, and the
+ * emulated UART takes the bytes at once (attach.h), so every byte waiting when
+ * the glue next runs was written after driver-enable went high and before the
+ * glue ran. They are stamped with the rising edge, which is when the ESP32
+ * library would have reported them, and the bus serialises them from there. The
+ * glue reads before it applies a pin change, so a falling edge never overtakes
+ * the frame's bytes. Called with the lock held. */
+static void drain_uart(vclock_time_t now) {
+  if (g.qemu.read_uart == NULL)
+    return;
+  uint8_t buffer[256];
+  ssize_t count;
+  vclock_time_t at = g.attach.driver_on ? g.driver_on_at : now;
+  while ((count = g.qemu.read_uart(buffer, sizeof(buffer))) > 0) {
+    for (ssize_t i = 0; i < count; i++)
+      sfemu_attach_tx(&g.attach, buffer[i], at);
+    if (g.scenario.fd >= 0)
+      g.scenario.bus_busy_until = now;
+  }
+}
 
 /* Called with the lock held. The timer is initialised on first use, not at
  * start: QEMU builds its clock lists inside qemu_init, and a timer initialised
@@ -98,6 +126,7 @@ static void on_timer(void *opaque) {
   pthread_mutex_lock(&g.lock);
   g.timer_armed = false;
   vclock_time_t now = now_ns();
+  drain_uart(now);
   uint64_t delivered = g.bus.stats.delivered;
   uint64_t drivers = g.world.stats.driver_events;
   bool busy = sfemu_attach_pump(&g.attach, now);
@@ -117,6 +146,9 @@ static void on_timer(void *opaque) {
 static void on_write_pin(int pin, int value) {
   pthread_mutex_lock(&g.lock);
   vclock_time_t now = now_ns();
+  drain_uart(now);
+  if (pin == SFEMU_GLUE_PIN_DRIVER_ENABLE && value != 0 && !g.attach.driver_on)
+    g.driver_on_at = now;
   sfemu_attach_pin(&g.attach, pin, value != 0, now);
   if (g.scenario.fd >= 0 && pin == SFEMU_GLUE_PIN_DRIVER_ENABLE)
     g.scenario.bus_busy_until = now;

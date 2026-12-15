@@ -22,7 +22,7 @@ set_target_properties(sfemu_attach PROPERTIES
 )
 
 find_package(Threads REQUIRED)
-add_executable(sfemu-qemu-launcher launcher.c glue.c)
+add_executable(sfemu-qemu-launcher launcher.c glue.c s3.c)
 target_include_directories(sfemu-qemu-launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(sfemu-qemu-launcher PRIVATE SFEMU_QEMU_PIN="${qemu_pin_commit}")
 target_link_libraries(sfemu-qemu-launcher PRIVATE sfemu_attach Threads::Threads ${CMAKE_DL_LIBS})
@@ -65,6 +65,51 @@ add_test(NAME launcher-bus-attachment
 set_tests_properties(launcher-bus-attachment PROPERTIES
     PASS_REGULAR_EXPRESSION
         "pinmap_count=2.*arg -icount.*arg shift=3,sleep=off.*rx uart2 t=[0-9]+ a5.*rx uart2 t=[0-9]+ 00.*rx uart2 t=[0-9]+ 8e")
+
+# The stock ESP32-S3 machine has no callbacks, so the launcher binds the bus UART
+# as the second -serial and connects to the GPIO device's output lines
+# (qemu/s3.c). The fake plays the same guest through those: the discover frame
+# comes back through the chardev as the module's reply.
+add_test(NAME launcher-s3-bus-attachment
+    COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> --modules 1 --
+        -M esp32s3 -serial null)
+set_tests_properties(launcher-s3-bus-attachment PROPERTIES
+    PASS_REGULAR_EXPRESSION
+        "arg -icount.*arg shift=3,sleep=off.*arg -chardev.*arg socket,id=sfemu-bus,fd=[0-9]+.*arg -serial.*arg chardev:sfemu-bus.*s3 tx 7 bytes.*rx s3 t=[0-9]+ a5.*rx s3 t=[0-9]+ 00.*rx s3 t=[0-9]+ 8e"
+    # The ESP32 guest must not run on the S3 machine: its bytes would reach the
+    # bus model before the S3 wiring exists. Its marker is "fake-qemu: tx N bytes";
+    # the S3 guest prints "s3 tx".
+    FAIL_REGULAR_EXPRESSION "fake-qemu: tx [0-9]+ bytes")
+
+# Every spelling of the machine option QEMU accepts selects the S3 backend; one
+# that was missed would leave the bus wired to nothing.
+foreach(spelling "-machine|esp32s3" "-Mesp32s3|" "-machine|type=esp32s3,accel=tcg"
+        "-M|type=esp32s3")
+    string(REPLACE "|" ";" spelling_args "${spelling}")
+    string(MAKE_C_IDENTIFIER "${spelling}" spelling_id)
+    add_test(NAME launcher-s3-machine-${spelling_id}
+        COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> --modules 1 --
+            ${spelling_args} -serial null)
+    set_tests_properties(launcher-s3-machine-${spelling_id} PROPERTIES
+        PASS_REGULAR_EXPRESSION
+            "arg -chardev.*arg socket,id=sfemu-bus,fd=[0-9]+.*arg chardev:sfemu-bus.*rx s3 t=[0-9]+ 8e"
+        FAIL_REGULAR_EXPRESSION "fake-qemu: tx [0-9]+ bytes")
+endforeach()
+
+# A name that only starts with esp32s3 is not that machine: the ESP32 path runs.
+add_test(NAME launcher-s3-prefix-is-not-the-s3-machine
+    COMMAND sfemu-qemu-launcher --lib $<TARGET_FILE:fake-qemu> --modules 1 --
+        -M esp32s3x -serial null)
+set_tests_properties(launcher-s3-prefix-is-not-the-s3-machine PROPERTIES
+    PASS_REGULAR_EXPRESSION "rx uart2 t=[0-9]+ a5"
+    FAIL_REGULAR_EXPRESSION "sfemu-bus")
+
+# The first -serial of the S3 machine is the console, so a bus needs exactly one
+# of the caller's own: with none the bus would be taken for the console.
+add_test(NAME launcher-s3-rejects-no-console-serial
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> --modules 1         -- -M esp32s3 2>/dev/null; test $? -eq 2")
+add_test(NAME launcher-s3-rejects-two-serials
+    COMMAND sh -c "$<TARGET_FILE:sfemu-qemu-launcher> --lib $<TARGET_FILE:fake-qemu> --modules 1         -- -M esp32s3 -serial null -serial null 2>/dev/null; test $? -eq 2")
 
 # Native modules: the same fake guest, answered by a real sfemu-module process
 # lockstepped to the fake virtual clock. The discover frame comes back as the

@@ -14,6 +14,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "abi.h"
 
@@ -26,6 +27,13 @@ struct sfemu_glue_qemu {
                           void (*cb)(void *), void *opaque);
   void (*timer_mod_ns)(void *timer, int64_t expire_time);
   void (*uart_receive)(const int id, const uint8_t *buf, int size);
+  /* Optional: the stock ESP32-S3 machine has no callback for the bus UART's
+   * transmit bytes, so the S3 backend (qemu/s3.c) leaves them in a socket and
+   * this reads what is waiting, without blocking (0 when nothing is). The glue
+   * reads it before every pin change and every pump, which keeps the bytes
+   * ordered against driver-enable; see "Bytes from the stock S3 machine" in
+   * glue.c. NULL for the ESP32, whose library reports each byte itself. */
+  ssize_t (*read_uart)(uint8_t *buf, size_t max);
 };
 
 /* Values the glue passes to QEMU; checked against the source by

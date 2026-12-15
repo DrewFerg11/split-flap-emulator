@@ -16,6 +16,12 @@
  * lockstep to that virtual clock (core/world.h): QEMU stays the clock
  * authority.
  *
+ * On the stock ESP32-S3 machine (-M esp32s3) the library has no callbacks, so the
+ * launcher takes the same three things from outside (qemu/s3.h): the pins from
+ * the GPIO model's output lines, the bus UART's bytes from a socket chardev it
+ * binds as the second -serial (the first is the console and is the caller's to
+ * give), and received bytes through that chardev.
+ *
  * Usage:
  *   launcher --version [--lib PATH]
  *   launcher [--lib PATH] [--modules N] [--] <qemu arguments...>
@@ -42,6 +48,7 @@
 
 #include "abi.h"
 #include "glue.h"
+#include "s3.h"
 
 #ifndef SFEMU_QEMU_PIN
 #define SFEMU_QEMU_PIN "unknown"
@@ -183,6 +190,38 @@ static int find_module_program(char *out, size_t size) {
   return -1;
 }
 
+/* True when a machine option's value names the stock ESP32-S3 machine: QEMU's
+ * documented form is [type=]name followed by ",option=value" pairs. */
+static int is_s3_machine(const char *value) {
+  if (strncmp(value, "type=", 5) == 0)
+    value += 5;
+  return strncmp(value, "esp32s3", 7) == 0 && (value[7] == '\0' || value[7] == ',');
+}
+
+/* True when the arguments select the stock ESP32-S3 machine, spelled "-M NAME",
+ * "-machine NAME" or the attached "-MNAME". Missing one would leave the bus
+ * wired to nothing, so every spelling QEMU accepts is matched. */
+static int selects_s3(int argc, char **argv, int first) {
+  for (int i = first; i < argc; i++) {
+    const int has_value = i + 1 < argc;
+    if ((strcmp(argv[i], "-M") == 0 || strcmp(argv[i], "-machine") == 0) && has_value &&
+        is_s3_machine(argv[i + 1]))
+      return 1;
+    if (strncmp(argv[i], "-M", 2) == 0 && argv[i][2] != '\0' && is_s3_machine(argv[i] + 2))
+      return 1;
+  }
+  return 0;
+}
+
+/* The number of -serial options the user gave: the S3 console is the first. */
+static int count_serial(int argc, char **argv, int first) {
+  int count = 0;
+  for (int i = first; i < argc; i++)
+    if (strcmp(argv[i], "-serial") == 0)
+      count++;
+  return count;
+}
+
 /* True when the user already chose an -icount setting. */
 static int has_icount(int argc, char **argv, int first) {
   for (int i = first; i < argc; i++)
@@ -293,7 +332,23 @@ int main(int argc, char **argv) {
       .picsimlab_rmt_event = on_rmt_event,
   };
   const callbacks_t *callbacks = &placeholder;
-  if (module_count > 0 || hardware != NULL) {
+  const int attach_bus = module_count > 0 || hardware != NULL;
+  const int s3 = attach_bus && selects_s3(argc, argv, first_qemu_arg);
+  char s3_chardev[64];
+  if (s3) {
+    /* The bus is the second serial port; with no console given first it would
+     * be taken for the console. */
+    if (count_serial(argc, argv, first_qemu_arg) != 1) {
+      fprintf(stderr, "launcher: -M esp32s3 with a bus needs exactly one -serial, the console "
+                      "(for example -serial null); the launcher adds the bus as the second\n");
+      return 2;
+    }
+    if (sfemu_s3_load(api.handle) != 0 || sfemu_s3_open(s3_chardev, sizeof(s3_chardev)) != 0)
+      return 3;
+    api.glue.read_uart = sfemu_s3_read_uart;
+    api.glue.uart_receive = sfemu_s3_uart_receive;
+  }
+  if (attach_bus) {
     struct sfemu_glue_config config = {.stub_modules = (size_t)module_count,
                                        .scenario_fd = scenario_fd};
     if (hardware != NULL) {
@@ -326,7 +381,7 @@ int main(int argc, char **argv) {
   int user_args = argc - first_qemu_arg;
   int add_icount =
       (module_count > 0 || hardware != NULL) && !has_icount(argc, argv, first_qemu_arg);
-  int qemu_argc = 1 + user_args + (add_icount ? 2 : 0);
+  int qemu_argc = 1 + user_args + (add_icount ? 2 : 0) + (s3 ? 4 : 0);
   char **qemu_argv = calloc((size_t)qemu_argc + 1, sizeof *qemu_argv);
   if (qemu_argv == NULL) {
     fprintf(stderr, "launcher: out of memory\n");
@@ -335,12 +390,21 @@ int main(int argc, char **argv) {
   qemu_argv[0] = (char *)"qemu-system-xtensa";
   for (int i = 0; i < user_args; i++)
     qemu_argv[1 + i] = argv[first_qemu_arg + i];
+  int next = 1 + user_args;
   if (add_icount) {
-    qemu_argv[1 + user_args] = (char *)"-icount";
-    qemu_argv[2 + user_args] = (char *)"shift=3,sleep=off";
+    qemu_argv[next++] = (char *)"-icount";
+    qemu_argv[next++] = (char *)"shift=3,sleep=off";
+  }
+  if (s3) {
+    qemu_argv[next++] = (char *)"-chardev";
+    qemu_argv[next++] = s3_chardev;
+    qemu_argv[next++] = (char *)"-serial";
+    qemu_argv[next++] = (char *)"chardev:sfemu-bus";
   }
 
   api.init(qemu_argc, qemu_argv);
+  if (s3 && sfemu_s3_connect(callbacks) != 0)
+    return 3;
   int status = api.main_loop();
   api.cleanup(status);
   free(qemu_argv);
