@@ -352,6 +352,43 @@ static void test_drive_moves_the_encoder_and_the_current_sense_reads(void) {
   TEST_CHECK(hw::encRaw() == sfemu_drum_encoder_count(&sfemu_seam::model().drum) - truth);
 }
 
+/* The PY32's encoder counter is 16 bits wide and its hardware layer widens each read. The seam does
+ * the same, so a long run through several wraps still reads the true travel. */
+static void test_encoder_counts_through_the_16_bit_wrap(void) {
+  FakeLink link;
+  boot(link);
+  hw::encInit();
+  const int32_t origin = sfemu_drum_encoder_count(&sfemu_seam::model().drum);
+  drive_forward(100);
+  int wraps_seen = 0;
+  bool exact = true;
+  for (int pass = 0; pass < 200000 && wraps_seen < 3; pass++) {
+    hw::delayMicroseconds(2000);
+    const int32_t travel = sfemu_drum_encoder_count(&sfemu_seam::model().drum) - origin;
+    exact = exact && hw::encRaw() == travel;
+    wraps_seen = travel / 65536;
+  }
+  TEST_CHECK(wraps_seen >= 3);
+  TEST_CHECK(exact);
+}
+
+/* The limit is the chip's: a read has to come before the counter has moved 32768 counts. */
+static void test_encoder_read_too_late_aliases_like_the_chip(void) {
+  FakeLink link;
+  boot(link);
+  hw::encInit();
+  const int32_t origin = sfemu_drum_encoder_count(&sfemu_seam::model().drum);
+  drive_forward(100);
+  int32_t travel = 0;
+  for (int pass = 0; pass < 200000 && travel < 40000; pass++) {
+    hw::delayMicroseconds(2000);
+    travel = sfemu_drum_encoder_count(&sfemu_seam::model().drum) - origin;
+  }
+  TEST_CHECK(travel >= 40000 && travel < 65536);
+  TEST_CHECK(hw::encRaw() == (int32_t)(int16_t)(uint16_t)travel);
+  TEST_CHECK(hw::encRaw() != travel);
+}
+
 static void test_brake_stops_the_drum_sooner_than_coast(void) {
   int32_t braked = 0;
   int32_t coasted = 0;
@@ -652,6 +689,8 @@ TEST_LIST = {
     {"pwm mapping", test_pwm_maps_to_coast_brake_drive_and_the_unmodelled_reverse},
     {"drive moves the encoder, current sense reads",
      test_drive_moves_the_encoder_and_the_current_sense_reads},
+    {"encoder counts through the 16-bit wrap", test_encoder_counts_through_the_16_bit_wrap},
+    {"a late encoder read aliases like the chip", test_encoder_read_too_late_aliases_like_the_chip},
     {"brake stops sooner than coast", test_brake_stops_the_drum_sooner_than_coast},
     {"hall interrupt is exact whatever the step", test_hall_interrupt_is_exact_whatever_the_step},
     {"identity", test_identity},

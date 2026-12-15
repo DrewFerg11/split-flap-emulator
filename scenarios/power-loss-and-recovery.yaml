@@ -1,0 +1,29 @@
+schema: 1
+name: A power loss and a brownout, and the controller places the modules again
+# Faults are scheduled at absolute virtual times before the run reaches them.
+# Module 2 loses its supply for 300 ms and module 3 browns out for the default
+# 10 ms. Each one resets, comes back unplaced and answers nothing until the
+# controller enumerates again, which also re-pushes its saved settings.
+timeout_s: 60
+steps:
+  - wait_for: selected module
+  - inject_fault: {module: 2, kind: power_loss, at_ms: 6000, duration_ms: 300}
+  - inject_fault: {module: 3, kind: brownout, at_ms: 6500}
+  - send: 2 set slow 21
+  - wait_for: "[2] saved"
+  - send: 3 set slow 22
+  - wait_for: "[3] saved"
+  - advance: 8000
+  - send: enum
+  - wait_for: 3 modules placed
+  - assert_console: "[2] position 1 in its row"
+  - assert_console: "[3] position 2 in its row"
+  # The settings the controller saved before the faults survive them.
+  # Match the whole setting line: the other lines of the listing also say "slow".
+  - send: 2 cfg
+  - wait_for: "21   slow-zone duty"
+  - send: 3 cfg
+  - wait_for: "22   slow-zone duty"
+  - send: 2 home
+  - wait_for: "[2] at flap 0:"
+  - wait_settled:

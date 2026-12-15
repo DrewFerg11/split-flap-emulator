@@ -12,6 +12,8 @@ target_include_directories(sfemu_module_seam
         ${CMAKE_CURRENT_SOURCE_DIR}
         "${fw}/module/include"
         "${fw}/module/src"
+        # motion.h (the 16-bit encoder extension the seam shares with the chip) needs sfbus.h.
+        "${fw}/shared"
 )
 target_link_libraries(sfemu_module_seam PUBLIC sfemu_core)
 set_target_properties(sfemu_module_seam PROPERTIES

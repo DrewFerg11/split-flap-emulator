@@ -1,0 +1,119 @@
+# CI / Nightly (plan P10.2): the long checks that are too slow or too wide for a
+# pull request. Every night, against the pinned firmware and against the head of
+# the firmware repository's main branch:
+#
+#   - the fault matrix and the native scenario tests,
+#   - every scenario against its reviewed baseline, the slow 63-module table
+#     included,
+#   - a soak: the scenarios again with many random seeds, including the PY32
+#     16-bit encoder wrap.
+#
+# The steps are in tools/run_nightly.sh. A failure opens ONE tracking issue, or
+# adds a comment to it if it is already open; a later passing night comments
+# too and leaves the closing to the maintainer.
+#
+# The seeds start at a number derived from the run number, so each night covers
+# new seeds and a failure names the seed that reproduces it.
+name: CI / Nightly
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Seeds per scenario in the soak
+        default: "200"
+        type: string
+
+concurrency:
+  group: ci-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: nightly (${{ matrix.firmware }} firmware)
+    # A schedule runs only on the default branch of the repository itself, never in a fork.
+    if: github.repository == 'DrewFerg11/split-flap-emulator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [pinned, main]
+    env:
+      SEEDS: ${{ inputs.seeds || '200' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run the nightly checks
+        run: |
+          set -euo pipefail
+          case "$SEEDS" in
+            '' | *[!0-9]*) echo "::error::seeds must be a whole number"; exit 2 ;;
+          esac
+          bash tools/dev.sh bash tools/run_nightly.sh "evidence" \
+            "${{ matrix.firmware }}" "$SEEDS" "$((GITHUB_RUN_NUMBER * 1000))"
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f evidence/summary.md ]; then cat evidence/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: nightly-${{ matrix.firmware }}
+          path: evidence
+          if-no-files-found: ignore
+
+  # One tracking issue for a failing night. It never closes it.
+  report:
+    name: tracking issue
+    needs: nightly
+    if: always() && needs.nightly.result != 'cancelled' && needs.nightly.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: nightly-*
+          path: nightly
+        continue-on-error: true
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.nightly.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly run failing"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
+            --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          {
+            if [ "$RESULT" = success ]; then
+              echo "The nightly run passed again: $RUN_URL"
+              echo
+              echo "Close this issue when the cause is understood."
+            else
+              echo "The nightly run failed: $RUN_URL"
+              echo
+              echo "Each job's evidence (logs, reports and the soak's run directories) is attached to the run."
+              echo "A soak failure names its seed; the summary below gives the command that repeats it."
+              for summary in nightly/*/summary.md; do
+                [ -f "$summary" ] || continue
+                echo
+                cat "$summary"
+              done
+            fi
+          } > body.md
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          elif [ "$RESULT" != success ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+          else
+            echo "passed, and no tracking issue is open"
+          fi
