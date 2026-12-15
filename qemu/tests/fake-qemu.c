@@ -211,12 +211,24 @@ void qemu_init(int argc, char **argv) {
          registered != NULL, registered != NULL && registered->pinmap ? registered->pinmap[0] : -1);
   for (int i = 1; i < argc; i++) {
     printf("fake-qemu: arg %s\n", argv[i]);
-    if (i + 1 < argc && strcmp(argv[i], "-M") == 0 && strncmp(argv[i + 1], "esp32s3", 7) == 0)
+    /* The machine, however it is spelled: -M NAME, -machine [type=]NAME[,...], -MNAME. */
+    const char *machine = NULL;
+    if (i + 1 < argc && (strcmp(argv[i], "-M") == 0 || strcmp(argv[i], "-machine") == 0))
+      machine = argv[i + 1];
+    else if (strncmp(argv[i], "-M", 2) == 0 && argv[i][2] != '\0')
+      machine = argv[i] + 2;
+    if (machine != NULL && strncmp(machine, "type=", 5) == 0)
+      machine += 5;
+    if (machine != NULL && strncmp(machine, "esp32s3", 7) == 0 &&
+        (machine[7] == '\0' || machine[7] == ','))
       s3_machine = true;
     if (strncmp(argv[i], "socket,id=sfemu-bus,fd=", 23) == 0)
       s3_bus_fd = atoi(argv[i] + 23);
   }
-  if (registered != NULL && registered->pinmap != NULL && registered->pinmap[0] == 2)
+  /* The ESP32 guest drives the callback table. The glue's table is registered for
+   * the S3 machine too, but that machine never calls it, so the S3 guest is
+   * played from qemu_main_loop instead, after the launcher has connected. */
+  if (!s3_machine && registered != NULL && registered->pinmap != NULL && registered->pinmap[0] == 2)
     play_guest();
   fflush(stdout);
 }

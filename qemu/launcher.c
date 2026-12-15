@@ -190,12 +190,26 @@ static int find_module_program(char *out, size_t size) {
   return -1;
 }
 
-/* True when the arguments select the stock ESP32-S3 machine. */
+/* True when a machine option's value names the stock ESP32-S3 machine: QEMU's
+ * documented form is [type=]name followed by ",option=value" pairs. */
+static int is_s3_machine(const char *value) {
+  if (strncmp(value, "type=", 5) == 0)
+    value += 5;
+  return strncmp(value, "esp32s3", 7) == 0 && (value[7] == '\0' || value[7] == ',');
+}
+
+/* True when the arguments select the stock ESP32-S3 machine, spelled "-M NAME",
+ * "-machine NAME" or the attached "-MNAME". Missing one would leave the bus
+ * wired to nothing, so every spelling QEMU accepts is matched. */
 static int selects_s3(int argc, char **argv, int first) {
-  for (int i = first; i + 1 < argc; i++)
-    if ((strcmp(argv[i], "-M") == 0 || strcmp(argv[i], "-machine") == 0) &&
-        strncmp(argv[i + 1], "esp32s3", 7) == 0)
+  for (int i = first; i < argc; i++) {
+    const int has_value = i + 1 < argc;
+    if ((strcmp(argv[i], "-M") == 0 || strcmp(argv[i], "-machine") == 0) && has_value &&
+        is_s3_machine(argv[i + 1]))
       return 1;
+    if (strncmp(argv[i], "-M", 2) == 0 && argv[i][2] != '\0' && is_s3_machine(argv[i] + 2))
+      return 1;
+  }
   return 0;
 }
 
