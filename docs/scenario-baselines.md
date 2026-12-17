@@ -39,23 +39,26 @@ again without paying for the build and the run.
 
 | Scenario | Error tolerance | What the baseline pins |
 | --- | --- | --- |
-| `three-modules` | 10 counts | Three homes and three flap moves, with their signed errors and learned leads. |
-| `stall-and-recover` | 10 counts | The step sequence and its one move, the rest move a home ends on. |
+| `three-modules` | 10 counts, lead 2 | Three homes and three flap moves, with their signed errors and learned leads. |
+| `stall-and-recover` | 10 counts, lead 2 | The step sequence and its one move, the rest move a home ends on. |
 | `calibrate-module` | 0 | The step sequence and the calibration: 10856 counts per revolution measured, and the flap offset saved. |
 | `mixed-wall-enumeration`, `bus-timeouts-and-recovery`, `self-test` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
-| `power-loss-and-recovery` | 10 counts | The step sequence and the home after the faults, which runs on settings the controller re-pushed. |
-| `py32-encoder-wrap` | 10 counts | The 42 moves through three wraps of the PY32's 16-bit encoder counter, each within a few counts of its target. |
-| `table-21x3-move` (slow) | 10 counts | The 126 move completions of the 63-module table. |
+| `power-loss-and-recovery` | 10 counts, lead 2 | The step sequence and the home after the faults, which runs on settings the controller re-pushed. |
+| `py32-encoder-wrap` | 10 counts, lead 2 | The 42 moves through three wraps of the PY32's 16-bit encoder counter, each within a few counts of its target. |
+| `table-21x3-move` (slow) | 10 counts, lead 2 | The 126 move completions of the 63-module table. |
 
-Native runs reproduce exactly. With the geared drive model
+Native runs reproduce almost exactly. With the geared drive model
 ([module model](module-model.md), "The drive") a braked drum stops within
-milliseconds, so the move results do not depend on when a command reaches the
-controller: over 10 runs each, every move error and learned lead in
-`three-modules` and `stall-and-recover` was identical, and two runs of the
+milliseconds, so the move results barely depend on when a command reaches the
+controller: over 10 runs each on one machine, every move error and learned lead
+in `three-modules` and `stall-and-recover` was identical, and two runs of the
 63-module table matched. Every move ends within 4 counts of its target (a flap
-is about 209 counts). The 10-count error tolerance is a small margin above
-that zero spread and far below the hundreds of counts a real behaviour change
-moves; the learned lead is pinned exactly, as in every baseline.
+is about 209 counts). On a CI runner one learned lead in `three-modules` came
+out 6 where the workstation gave 8: the lead the firmware learns follows each
+move's own overshoot, which shifts by a count or two with when a command lands.
+So the scenarios that report moves allow 10 counts of error and 2 of lead, a
+small margin above that spread and far below the hundreds of counts a real
+behaviour change moves; the others pin both exactly.
 
 Before the gearbox was modelled the drums coasted for seconds, every move
 ended more than a revolution past its target and the learned lead sat at its
