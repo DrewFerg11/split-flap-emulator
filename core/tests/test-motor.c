@@ -8,7 +8,7 @@
 #include <math.h>
 
 /* Ten microseconds of virtual time per step, the module process's physics
- * step; the mechanical time constant (J*R/ke^2 ~ 3.2 ms with zero friction)
+ * step; the mechanical time constant (J*R/ke^2 ~ 3.3 ms with zero friction)
  * is over 300 of them, so the integration error stays below a percent. */
 #define DT_NS 10000LL
 
@@ -235,7 +235,7 @@ static void test_large_step_brake_and_coast_clamp_to_rest(void) {
       TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 100.0);
 
       /* A brake at saturated speed stops the shaft within milliseconds, so a
-       * single step of five seconds, far longer than the 3.2 ms mechanical
+       * single step of five seconds, far longer than the 3.3 ms mechanical
        * time constant, must land on zero rather than jump through it, with
        * or without friction. Friction alone, coasting, gets a longer step. */
       vclock_time_t big_step = 5000000000LL;
