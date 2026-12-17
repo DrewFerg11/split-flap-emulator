@@ -42,8 +42,18 @@ def _distance(left: float, right: float, flaps: int) -> float:
     return min(gap, flaps - gap)
 
 
-def compare(qemu: Path, native: Path, position_tolerance: float = DEFAULT_POSITION_TOLERANCE):
-    """Return a parity report; `differences` is empty when the two runs agree."""
+def compare(
+    qemu: Path,
+    native: Path,
+    position_tolerance: float = DEFAULT_POSITION_TOLERANCE,
+    positions_unchecked: str | None = None,
+):
+    """Return a parity report; `differences` is empty when the two runs agree.
+
+    `positions_unchecked`, when given, is why the drum positions of this
+    scenario are not compared; the gap is still measured and reported, and the
+    steps, modules and flap counts are compared as usual.
+    """
     if not math.isfinite(position_tolerance) or position_tolerance < 0:
         raise ValueError("the position tolerance must be finite and nonnegative")
     left, right = _load(qemu, "qemu"), _load(native, "native")
@@ -66,13 +76,13 @@ def compare(qemu: Path, native: Path, position_tolerance: float = DEFAULT_POSITI
             continue
         gap = _distance(one["position_flaps"], two["position_flaps"], one["flaps"])
         worst = max(worst, gap)
-        if gap > position_tolerance:
+        if positions_unchecked is None and gap > position_tolerance:
             differences.append(
                 f"module {number}: ends {one['position_flaps']:.2f} flaps in qemu and "
                 f"{two['position_flaps']:.2f} in native "
                 f"({gap:.2f} apart, limit {position_tolerance:g})"
             )
-    return {
+    report = {
         "schema": 1,
         "scenario": left["identity"]["scenario"],
         "status": "differs" if differences else "match",
@@ -80,6 +90,9 @@ def compare(qemu: Path, native: Path, position_tolerance: float = DEFAULT_POSITI
         "largest_position_gap_flaps": worst,
         "differences": differences,
     }
+    if positions_unchecked is not None:
+        report["positions_unchecked"] = positions_unchecked
+    return report
 
 
 def skipped(scenario: str, reason: str) -> dict:
@@ -94,6 +107,8 @@ def markdown(reports: list[dict]) -> str:
             detail = report["reason"]
         elif report["status"] == "match":
             detail = f"largest position gap {report['largest_position_gap_flaps']:.2f} flaps"
+            if report.get("positions_unchecked"):
+                detail += f" (positions not compared: {report['positions_unchecked']})"
         else:
             detail = "; ".join(report["differences"])
         lines.append(f"| {report['scenario']} | {report['status']} | {detail} |")

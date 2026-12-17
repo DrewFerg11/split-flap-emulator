@@ -1,10 +1,8 @@
 """Boot the released ESP32-S3 controller image under QEMU and watch it start.
 
-This checks what an S3 run can show today: the ROM, the hand-off to the
-second-stage bootloader, and the bootloader's entry into the application. It
-does not use the controller's console, because the release candidates put it on
-USB-CDC, which QEMU does not model; the console tests need the UART0 console the
-firmware plans for its next controller release.
+This checks the stages before the console exists: the ROM, the hand-off to the
+second-stage bootloader, and the bootloader's entry into the application. The
+console tests (test_qemu_boot.py and the scenario tests) take over from there.
 
 Runs only when the QEMU pieces exist and the image is an S3 one
 (SFEMU_QEMU_CHIP=esp32s3, SFEMU_FLASH_IMAGE from tools/fetch_controller_release.py).
@@ -19,7 +17,7 @@ import pytest
 from qemu_console import Console, missing_pieces, start_launcher
 from split_flap_emulator.qemu_console import qemu_chip
 
-missing = missing_pieces(console=False)
+missing = missing_pieces()
 if not missing and qemu_chip() != "esp32s3":
     missing = ["SFEMU_QEMU_CHIP=esp32s3"]
 

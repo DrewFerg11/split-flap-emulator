@@ -67,23 +67,19 @@ def machine_arguments(chip: str, flash: Path, pc_bios: Path) -> list[str]:
             *common,
             "-global",
             "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
+            # The console must be the first serial port and given explicitly: the
+            # launcher attaches the bus as the second, and refuses a command
+            # without exactly one. mon:stdio keeps -nographic's monitor on stdio.
+            "-serial",
+            "mon:stdio",
         ]
     raise BackendError(f"no QEMU machine for chip {chip!r}")
 
 
-CONSOLE_UNAVAILABLE = "an ESP32 controller (an S3 image has no console on UART0 yet)"
-
-
-def missing_pieces(*extra: str, console: bool = True) -> list[str]:
-    """What a QEMU test lacks: the unset environment variables (of the QEMU pieces
-    plus ``extra``), and, when the test drives the controller's console
-    (``console``), a chip that has one on UART0. A test that only watches the boot
-    passes ``console=False``.
-    """
-    missing = [name for name in (*QEMU_PIECES, *extra) if not os.environ.get(name)]
-    if console and qemu_chip() != "esp32":
-        missing.append(CONSOLE_UNAVAILABLE)
-    return missing
+def missing_pieces(*extra: str) -> list[str]:
+    """What a QEMU test lacks: the unset environment variables of the QEMU pieces
+    plus ``extra``."""
+    return [name for name in (*QEMU_PIECES, *extra) if not os.environ.get(name)]
 
 
 class Console:
