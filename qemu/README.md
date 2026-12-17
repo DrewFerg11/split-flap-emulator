@@ -102,13 +102,17 @@ controller image in the pinned QEMU with the same launcher and no changes:
   The S3 machine has none, at the pinned commit and at the fork's head, so
   the launcher takes the bus from outside instead (see "The ESP32-S3 bus"
   below).
-- The S3 controller's console is USB-CDC in the release candidates, which QEMU
-  does not model, so its console lines are not on UART0. The firmware
-  repository has said that its next controller release mirrors the console
-  (output and input) on UART0 at 115200 in every S3 build, always on, so the
-  released image works under QEMU; the console then shares UART0 with the
-  ESP-IDF boot log. The cooperative (native) build is unchanged. Until that
-  release, scenarios cannot drive an S3 controller.
+- The S3 controller's console is mirrored on UART0 at 115200 (output and
+  input), next to the ESP-IDF boot log, so scenarios drive it there. The
+  launcher needs that console given as the first `-serial` (the harness passes
+  `-serial mon:stdio`); see "The ESP32-S3 bus" below.
+- The emulator runs the release's QEMU build of the controller
+  (`controller-qemu` assets, from `fw/controller/v0.1.0-rc.4` on): the same
+  source with the radio fixed off and DIO flash mode. The emulated chip has no
+  radio, so the production image stalls in the radio's calibration and never
+  reaches the bus; and the S3 machine returns bad data for QIO flash reads, so
+  the production image loses NVS at boot and cannot mount LittleFS. Why this
+  variant rather than a changed QEMU is recorded in #125.
 - The image expects octal PSRAM, which the machine does not provide; the
   firmware logs the failure and continues without it. The firmware reports that
   it never requires PSRAM (the framework ignores a missing chip and uses it
@@ -118,7 +122,7 @@ controller image in the pinned QEMU with the same launcher and no changes:
   limitation.
 
 Running scenarios against an S3 controller needs the UART console above and
-the bus below.
+the bus below; `CI / QEMU` runs them on every change to QEMU mode and nightly.
 
 ### The ESP32-S3 bus
 

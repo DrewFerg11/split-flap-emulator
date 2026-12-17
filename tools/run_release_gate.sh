@@ -10,7 +10,9 @@
 #
 # The steps check that the firmware pin is a released controller; fetch that
 # controller's image and verify it against the pinned checksums; boot it in
-# QEMU; run every native scenario and compare each with its reviewed baseline
+# QEMU, drive its console and run the core scenarios against it, each compared
+# with a native run (the parity report in EVIDENCE_DIR/parity); run every
+# native scenario and compare each with its reviewed baseline
 # (the slow 21 by 3 table included); and run the Python test suite.
 #
 # A test that is skipped has checked nothing, so a step that relies on a test
@@ -79,24 +81,30 @@ build() {
         $PY tools/build_info.py --fetch build/release-source.json --compiler gcc --out build/identity.json
 }
 
-qemu_boot() {
-    test -f build/qemu/lib/libqemu-xtensa.so ||
-        { echo "the QEMU library is missing; build it with qemu/build.sh"; return 1; }
-    SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher \
-        SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so \
-        SFEMU_QEMU_SRC=/workspace/build/qemu/src \
-        SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin \
-        SFEMU_QEMU_CHIP=esp32s3 \
-        $PYTEST tests/test_qemu_boot_s3.py -v -rs --junitxml="$EVIDENCE/qemu-boot.xml"
-    local status=$?
-    [ $status -eq 0 ] && require_ran "$EVIDENCE/qemu-boot.xml"
-}
-
 native_env() {
     SFEMU_NATIVE_WALL=/workspace/build/release/shims/native/sfemu-native-wall \
         SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module \
         SFEMU_NATIVE_BUILD_INFO=/workspace/build/identity.json \
         "$@"
+}
+
+# The released image in QEMU mode: boot, console, native modules, and the core
+# scenarios, each compared with a native run (the parity report).
+qemu_mode() {
+    test -f build/qemu/lib/libqemu-xtensa.so ||
+        { echo "the QEMU library is missing; build it with qemu/build.sh"; return 1; }
+    native_env env \
+        SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher \
+        SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so \
+        SFEMU_QEMU_SRC=/workspace/build/qemu/src \
+        SFEMU_FLASH_IMAGE=/workspace/build/controller/flash.bin \
+        SFEMU_QEMU_CHIP=esp32s3 \
+        SFEMU_PARITY_DIR="$EVIDENCE/parity" \
+        $PYTEST tests/test_qemu_boot_s3.py tests/test_qemu_boot.py tests/test_qemu_native_modules.py \
+        tests/test_scenario_qemu.py tests/test_cli_qemu.py tests/test_cli_qemu_scenarios.py \
+        -v -rs --junitxml="$EVIDENCE/qemu-mode.xml"
+    local status=$?
+    [ $status -eq 0 ] && require_ran "$EVIDENCE/qemu-mode.xml"
 }
 
 native_scenarios() {
@@ -117,7 +125,7 @@ python_suite() {
 step firmware-pin firmware_pin
 step controller-image controller_image
 step build build
-step qemu-boot qemu_boot
+step qemu-mode qemu_mode
 step native-scenarios native_scenarios
 step baselines baselines
 step python-suite python_suite

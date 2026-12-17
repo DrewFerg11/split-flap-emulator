@@ -5,12 +5,13 @@
 #            from the files that decide what it produces; a run that finds the
 #            cache only loads the library and runs the checks.
 #   boot     restores that library (same key; it builds on a miss), fetches the
-#            released ESP32-S3 controller image, checks it against the pinned
-#            checksums and assembles the flash image, then runs the S3 boot
-#            test: ROM, bootloader, application entry. The tests that drive the
-#            controller's console (help text, stand-in modules, native-module
-#            scenarios) skip on an S3 image with that reason until the
-#            firmware's console is on UART0.
+#            released ESP32-S3 controller image (its QEMU build: radio off,
+#            DIO flash), checks it against the pinned checksums and assembles
+#            the flash image. It then boots it, drives its console with stand-in
+#            and native modules, runs the core scenarios in QEMU mode, and
+#            compares each with a native run of the same scenario built from
+#            the same pinned commit (the parity report). A skipped test has
+#            checked nothing, so the job fails if any test skips.
 #
 # Triggers: pull requests that touch QEMU mode; a push to main that changes
 # what the library is built from, so main's cache is warm for pull requests;
@@ -36,6 +37,7 @@ on:
       - "tests/test_cli_qemu_scenarios.py"
       - "tests/test_qemu_boot_s3.py"
       - "tools/check_parity.py"
+      - "tools/require_ran.py"
       - "tools/fetch_controller_release.py"
       - "tests/test_scenario*.py"
       - "src/split_flap_emulator/scenario.py"
@@ -135,17 +137,23 @@ jobs:
           key: controller-release-${{ hashFiles('qemu/controller-release.json') }}
       - name: Fetch the released controller image
         run: python3 tools/fetch_controller_release.py --out build/controller --cache-dir build/release-cache
-      - name: Boot the controller image and check its console, with and without native modules
+      - name: Boot the controller image, run the scenarios and compare them with native mode
         run: |
           bash tools/dev.sh bash -c '
             set -euo pipefail
             cd /workspace
-            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
-            cmake --build build/release --target sfemu-qemu-launcher sfemu-module
-            export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
-            test -x "$SFEMU_MODULE"
             python3 -m venv /tmp/venv
             /tmp/venv/bin/pip install -q -e ".[dev]"
+            # The native side of the parity check: the controller and modules
+            # built from the source of the commit the released image was built from.
+            python3 tools/fetch_firmware.py --cache-dir build/release/firmware > /tmp/native-source.json
+            cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build/release --target sfemu-qemu-launcher sfemu-module sfemu-native-wall
+            /tmp/venv/bin/python tools/build_info.py --fetch /tmp/native-source.json --compiler gcc               --out /tmp/native-identity.json
+            export SFEMU_MODULE=/workspace/build/release/shims/module/sfemu-module
+            export SFEMU_NATIVE_WALL=/workspace/build/release/shims/native/sfemu-native-wall
+            export SFEMU_NATIVE_BUILD_INFO=/tmp/native-identity.json
+            test -x "$SFEMU_MODULE" && test -x "$SFEMU_NATIVE_WALL"
             export SFEMU_QEMU_LAUNCHER=/workspace/build/release/qemu/sfemu-qemu-launcher
             export SFEMU_QEMU_LIB=/workspace/build/qemu/lib/libqemu-xtensa.so
             export SFEMU_QEMU_SRC=/workspace/build/qemu/src
@@ -153,7 +161,8 @@ jobs:
             export SFEMU_QEMU_CHIP=esp32s3
             export SFEMU_PARITY_DIR=/workspace/build/parity
             rm -rf "$SFEMU_PARITY_DIR"
-            /tmp/venv/bin/pytest tests/test_qemu_boot_s3.py tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py tests/test_cli_qemu.py tests/test_cli_qemu_scenarios.py -v -rs -s
+            /tmp/venv/bin/pytest tests/test_qemu_boot_s3.py tests/test_qemu_boot.py tests/test_qemu_native_modules.py tests/test_scenario_qemu.py tests/test_cli_qemu.py tests/test_cli_qemu_scenarios.py -v -rs -s               --junitxml=build/qemu-tests.xml
+            python3 tools/require_ran.py build/qemu-tests.xml
           '
       # The table says, per core scenario, whether the QEMU run agrees with a
       # native run, or why there was nothing to compare.
