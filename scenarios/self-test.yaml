@@ -1,0 +1,16 @@
+schema: 1
+name: The module self-test passes, and fails for swapped encoder wires and a dead motor
+# The self-test (`<addr> test`) drives short pulses forward and back and checks
+# what the encoder counted. Module 1 is sound, module 2 has its encoder wires
+# swapped (hardware/self-test.yaml), and module 3's motor dies before its test.
+timeout_s: 60
+steps:
+  - wait_for: selected module
+  - inject_fault: {module: 3, kind: motor_dead, at_ms: 6000}
+  - send: 1 test
+  - wait_for: "[1] test PASS: motor and encoder agree"
+  - send: 2 test
+  - wait_for: "[2] test FAIL: counts run backwards"
+  - advance: 8000
+  - send: 3 test
+  - wait_for: "[3] test FAIL: no encoder counts"

@@ -115,7 +115,8 @@ int sfemu_module_init(sfemu_module *module, const sfemu_module_truth *truth);
 /* Replace the firmware settings (values clamp into range). */
 void sfemu_module_apply_settings(sfemu_module *module, const sfemu_module_settings *settings);
 
-/* Command a drive duty; the duty ceiling applies. */
+/* Command a drive duty, negative for reverse; the duty ceiling applies to its
+ * size either way. */
 void sfemu_module_set_drive(sfemu_module *module, double duty);
 
 /* Advance the motor, drum and current sense by one step of virtual time. */

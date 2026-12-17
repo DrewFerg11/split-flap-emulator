@@ -271,7 +271,7 @@ static void test_non_finite_duty_cannot_poison_the_state(void) {
   sfemu_motor_set_drive(&motor, INFINITY);
   TEST_CHECK(motor.drive_duty == 1.0);
   sfemu_motor_set_drive(&motor, -INFINITY);
-  TEST_CHECK(motor.drive_duty == 0.0);
+  TEST_CHECK(motor.drive_duty == -1.0);
 }
 
 static void test_invalid_parameters_leave_the_motor_inert(void) {
@@ -302,6 +302,30 @@ static void test_invalid_parameters_leave_the_motor_inert(void) {
     TEST_CHECK(sfemu_motor_angle_rad(&motor) == 0.0);
     TEST_CHECK(sfemu_motor_current_amps(&motor) == 0.0);
   }
+}
+
+/* A negative duty is the same drive the other way: the shaft turns backward
+ * exactly as fast as the forward duty turns it forward, and a brake stops it
+ * at zero without carrying it on into forward rotation. */
+static void test_reverse_duty_mirrors_forward(void) {
+  sfemu_motor_params params;
+  sfemu_motor_params_default(&params);
+  sfemu_motor forward;
+  sfemu_motor reverse;
+  sfemu_motor_init(&forward, &params);
+  sfemu_motor_init(&reverse, &params);
+  sfemu_motor_set_drive(&forward, 0.3);
+  sfemu_motor_set_drive(&reverse, -0.3);
+  step_for(&forward, 5000);
+  step_for(&reverse, 5000);
+  TEST_CHECK(sfemu_motor_speed_rad_s(&forward) > 100.0);
+  TEST_CHECK(sfemu_motor_speed_rad_s(&reverse) == -sfemu_motor_speed_rad_s(&forward));
+  TEST_CHECK(sfemu_motor_angle_rad(&reverse) == -sfemu_motor_angle_rad(&forward));
+  TEST_CHECK(sfemu_motor_current_amps(&reverse) == -sfemu_motor_current_amps(&forward));
+
+  sfemu_motor_brake(&reverse);
+  step_for(&reverse, 5000);
+  TEST_CHECK(sfemu_motor_speed_rad_s(&reverse) == 0.0);
 }
 
 static void test_coast_overshoots_brake(void) {
@@ -361,5 +385,6 @@ TEST_LIST = {
     {"large step brake and coast clamp to rest", test_large_step_brake_and_coast_clamp_to_rest},
     {"non finite duty cannot poison the state", test_non_finite_duty_cannot_poison_the_state},
     {"invalid parameters leave the motor inert", test_invalid_parameters_leave_the_motor_inert},
+    {"reverse duty mirrors forward", test_reverse_duty_mirrors_forward},
     {"coast overshoots brake", test_coast_overshoots_brake},
     {NULL, NULL}};

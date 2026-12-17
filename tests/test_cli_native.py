@@ -35,6 +35,7 @@ pytestmark = pytest.mark.skipif(
         ("stall-and-recover", "three-modules", "[1] stopped: STALL"),
         ("calibrate-module", "three-modules", "so this is now flap 0 (saved)"),
         ("bus-timeouts-and-recovery", "three-modules", "[1] no reply"),
+        ("self-test", "self-test", "[3] test FAIL: no encoder counts"),
     ],
 )
 def test_native_yaml_wall(tmp_path, scenario, hardware, expected):

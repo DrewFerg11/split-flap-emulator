@@ -74,13 +74,16 @@ int sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params) {
 
 void sfemu_motor_set_drive(sfemu_motor *motor, double duty) {
   motor->mode = SFEMU_MOTOR_DRIVE;
-  /* Written so a NaN fails the comparison and lands on zero, instead of
+  /* A negative duty drives the other way. A NaN lands on zero instead of
    * slipping past both clamps and poisoning every later step. */
-  if (!(duty >= 0.0)) {
+  if (isnan(duty)) {
     duty = 0.0;
   }
   if (duty > 1.0) {
     duty = 1.0;
+  }
+  if (duty < -1.0) {
+    duty = -1.0;
   }
   motor->drive_duty = duty;
 }
