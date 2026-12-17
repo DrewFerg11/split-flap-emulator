@@ -19,7 +19,7 @@ void sfemu_motor_params_default(sfemu_motor_params *params) {
   /* An N20 rotor. It sets how far a braked drum runs on: from the slow-duty
    * speed (20 %, about 540 rad/s at the shaft) a short-circuit brake, helped
    * by friction, stops the shaft in about 5.5 ms (time constant
-   * J / (ke^2 / R + viscous), 3.2 ms) after about 1.1 rad: 5 encoder counts,
+   * J / (ke^2 / R + viscous), 3.3 ms) after about 1.1 rad: 5 encoder counts,
    * the same order as the firmware's default brake lead of 8. Not measured;
    * docs/module-model.md says which bench reading would pin it. The drum's
    * own inertia is negligible behind the gearbox (5e-5 / 387.7^2). */
