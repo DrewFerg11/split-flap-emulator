@@ -91,7 +91,9 @@ firmware_pin() {
 }
 
 build() {
-    python3 -m venv /tmp/venv &&
+    # A fresh checkout has no build/ yet, and the fetch below writes into it.
+    mkdir -p build &&
+        python3 -m venv /tmp/venv &&
         /tmp/venv/bin/pip install -q -e ".[dev]" &&
         python3 tools/fetch_firmware.py --pin "$PIN" --cache-dir build/release/firmware \
             > build/nightly-source.json &&
