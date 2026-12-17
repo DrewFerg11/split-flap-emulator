@@ -1,6 +1,6 @@
 # A scratch caller for the reusable native workflow: run it by hand to check
 # that a call from another workflow works end to end.
-name: CI / Reusable Self-test
+name: Reusable / Native self-test
 
 on:
   workflow_dispatch:
