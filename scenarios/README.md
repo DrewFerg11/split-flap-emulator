@@ -13,7 +13,7 @@ homing and movement against the QEMU controller with native module processes.
 | `advance` | Positive virtual milliseconds. |
 | `wait_settled` | Empty. Wait for all modules to be idle with a quiet bus for `quiet_ms`. |
 | `assert_flap` | Mapping with one-based hardware `module`, zero-based `flap`, and optional `tolerance_flaps`. Distance wraps at the end of the drum. |
-| `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, absolute virtual time `at_ms`, and `duration_ms` for `power_loss` (required) and `brownout` (default 10). |
+| `inject_fault` | Mapping with one-based hardware `module`, fault `kind`, and exactly one of `at_ms` (an absolute virtual time) and `in_ms` (virtual milliseconds after this step runs, at least 100), plus `duration_ms` for `power_loss` (required) and `brownout` (default 10). `in_ms` times a fault from a point in the scenario: placed after the `wait_for` of the Nth move, it strikes after N moves. |
 | `set_bus_noise` | Replace RX noise using a 32-bit `seed` and optional `drop_ppm`, `duplicate_ppm`, and `bit_flip_ppm` rates (0 to 1,000,000 each). Omitted rates are zero. |
 
 A module on the firmware's default settings homes and then moves on to flap 0,

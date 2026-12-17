@@ -201,3 +201,30 @@ def test_scheduled_sensor_or_motor_fault(tmp_path, kind, restore, verdict):
                 timeout_s=10,
             )
         )
+
+
+def test_a_fault_timed_after_a_move_strikes_the_next_one(tmp_path):
+    """A fault timed from a point in the scenario, not from boot: the motor dies
+    200 ms after the module's second move, so the third move stalls."""
+    hardware = ROOT / "qemu" / "tests" / "hardware-3.json"
+    with launch_native(hardware, tmp_path / "settings", 1) as transport:
+        Executor(transport).run(
+            Scenario(
+                "A dead motor after two moves",
+                (
+                    Step("wait_for", "selected module"),
+                    Step("send", "1 home"),
+                    Step("wait_for", "[1] at flap 0:"),
+                    Step("send", "1 f 5"),
+                    Step("wait_for", "[1] at flap 5:"),
+                    # The drum is at rest before the motor dies, so the next move
+                    # cannot finish on the momentum of this one.
+                    Step("wait_settled", None),
+                    Step("inject_fault", {"module": 1, "kind": "motor_dead", "in_ms": 200}),
+                    Step("advance", 400),
+                    Step("send", "1 f 20"),
+                    Step("wait_for", "[1] stopped: STALL"),
+                ),
+                timeout_s=20,
+            )
+        )

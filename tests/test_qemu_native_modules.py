@@ -51,15 +51,6 @@ def printed_uid(hex_uid: str) -> str:
     return "-".join(f"{word:08x}" for word in words)
 
 
-def past_hall_edge(lines: list[str], address: int) -> int:
-    """Counts a homing stopped past the hall edge, from the ``homed`` line."""
-    for line in lines:
-        match = re.match(rf"\[{address}\] homed: stopped ([+-]\d+) counts past the hall edge", line)
-        if match:
-            return int(match.group(1))
-    raise AssertionError(f"no homed line for module {address}: {lines}")
-
-
 def shown_flap(lines: list[str], address: int, flap: int) -> float:
     """The flap the module reports showing, from its ``at flap`` line."""
     for line in lines:
@@ -146,12 +137,13 @@ def test_enumerate_home_and_flap_with_three_native_modules(native_console, recor
 
     # home: every module finds its hall edge with the firmware's default duties
     # (slow 20 %, home 25 %): nothing is set first, as on a freshly built module.
+    # A module homes and then moves on to flap 0, so the home ends with that move.
     for address in (1, 2, 3):
         step = time.monotonic()
-        lines = command(console, f"{address} home", f"[{address}] homed")
+        lines = command(console, f"{address} home", f"[{address}] at flap 0:")
         marks[f"home {address}"] = time.monotonic() - step
         assert not any(f"[{address}] stopped" in line for line in lines), lines
-        record_property(f"home_{address}_past_edge_counts", past_hall_edge(lines, address))
+        record_property(f"home_{address}_showing", shown_flap(lines, address, 0))
 
     # f <n>: every module turns its drum to the flap asked for and reports the move done.
     # Where the drum stops is recorded, not asserted: it stops well past the target
@@ -178,15 +170,14 @@ def test_the_default_duties_start_the_drum_in_the_model(native_console):
     The physical model (docs/module-model.md) sets break-away friction so that
     the slow duty, where every move and every homing starts, turns the drum
     from rest, as the bench modules do. With nothing set on the module, `home`
-    ends homed rather than with a stall. When the model's friction or the
-    firmware's defaults change, this test says so.
+    ends with the module at flap 0 rather than with a stall. When the model's
+    friction or the firmware's defaults change, this test says so.
     """
     console, _ = native_console()
     console.wait_for(BANNER, BOOT_TIMEOUT_S)
     console.wait_for("selected module", STEP_TIMEOUT_S)
-    lines = command(console, "1 home", "[1] homed", STEP_TIMEOUT_S)
-    assert not any("STALL" in line for line in lines), lines
-    assert any(line.startswith("[1] homed: stopped ") for line in lines), lines
+    lines = command(console, "1 home", "[1] at flap 0:", STEP_TIMEOUT_S)
+    assert not any("STALL" in line or "[1] stopped" in line for line in lines), lines
 
 
 def test_module_processes_are_reaped_when_the_launcher_exits(native_console):
