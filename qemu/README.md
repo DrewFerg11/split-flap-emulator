@@ -329,25 +329,16 @@ every homing starts, turns the drum with margin for the module variation
 calibration did not start at 20 % or 25 %, and the scenario worked around it
 with `slow 50` and `home 60`.
 
-**Finding: a flap move completes, but where the drum stops is not accurate.**
-`f <n>` runs, reports `at flap <n>` and learns a brake lead, but the drum stops
-far beyond the target. With the defaults, homing finishes 10323, 9715 and 9856
-counts past the hall edge (0.95, 0.89 and 0.91 of a revolution, modules 1 to 3),
-and after that homing `1 f 5` shows flap 16.64, `2 f 7` shows 43.19 and `3 f 12`
-shows 7.48 (errors of 11509, 6197 and 8974 counts, about 55, 30 and 43 flaps);
-the learned lead saturates at 600 counts, its cap, on all three. With the
-earlier `slow 50`, `home 60` workaround the same moves ended 1 to 6 flaps past
-the target, so this is not an effect of the duty alone. The cause is the motor
-and drum model, not the bus, the lockstep or the seam: the seam maps the
-firmware's brake onto a shorted winding correctly, and the shorted winding
-(`ke^2 * w / R`, 0.02 mNm per rad/s) plus 0.8 mNm of kinetic friction cannot
-stop a drum of 5.2e-5 kg*m^2 in anything like the 8 counts of the firmware's
-default brake lead. A drum driven one flap at 20 % and then braked runs on
-another 0.7 to 4 flaps depending on kinetic friction. `docs/module-model.md`
-("Known limit: stopping distance") gives the numbers and what would have to
-change in the model. The scenario therefore asserts that each move completes
-and names the flap asked for, not the position reached; the positions and the
-homing overshoot are recorded as test properties.
+**Where the drum stops.** When this scenario was first run the drums stopped
+far past every target (homing about 0.9 of a revolution past the hall edge,
+flap moves 30 to 55 flaps past, the learned lead stuck at its 600-count cap),
+because the motor model had no gearbox: the motor's constants sat on the drum
+shaft, so the drum spun far too fast and coasted for seconds after a brake.
+The model now turns the drum through the bench motor's 387.7 : 1 gearbox
+(`docs/module-model.md`, "The drive"), and in native mode the same homes and
+moves end within 4 counts of their targets with a learned lead of 6 to 8. The
+scenario still asserts that each move completes and names the flap asked for;
+the positions and the shown flaps are recorded as test properties.
 
 **Determinism.** The modules are deterministic: the same description, seed and
 inputs give the same run (`test-world` replays one exactly). Under QEMU the

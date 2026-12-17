@@ -408,7 +408,9 @@ std::string run_scenario(bool checks, bool firmware_defaults = false) {
   sfbus::Status done = {};
   bool homed = false;
   world.window = 5 * MS;
-  for (int poll = 0; poll < 100 && !homed; poll++) {
+  /* Sixteen seconds: at the 25 % homing duty the drum turns about 0.3 times a
+   * second, and the hall edge can be nearly a revolution away. */
+  for (int poll = 0; poll < 400 && !homed; poll++) {
     world.run_until(world.t + 40 * MS);
     done = world.status(5);
     homed = done.mode == sfbus::M_IDLE && (done.flags & sfbus::F_HOMED);

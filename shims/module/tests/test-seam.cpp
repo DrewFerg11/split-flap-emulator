@@ -443,7 +443,9 @@ static void test_hall_interrupt_is_exact_whatever_the_step(void) {
     TEST_CHECK(hw::hallActive()); /* the magnet starts in front of the sensor */
     drive_forward(100);
     int64_t waited = 0;
-    while (g_isr_count == 0 && waited < 400 * MS) {
+    /* At full duty the drum turns about 1.3 times a second, so the edge comes
+     * within one revolution. */
+    while (g_isr_count == 0 && waited < 2000 * MS) {
       hw::delayMicroseconds(100);
       waited += 100 * US;
     }

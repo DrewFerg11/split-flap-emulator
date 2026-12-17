@@ -1,6 +1,6 @@
 schema: 1
 name: Move all modules on the 21 by 3 table
-timeout_s: 120
+timeout_s: 600
 steps:
   - wait_for: selected module
   - send: enum
