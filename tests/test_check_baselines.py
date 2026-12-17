@@ -131,7 +131,10 @@ def test_every_checked_in_baseline_belongs_to_its_scenario(entry):
     assert data["steps"], "a baseline records the scenario's steps"
     tolerance = data["tolerances"]
     assert tolerance["step_seconds"] is None, "wall time varies with the runner"
-    assert tolerance["lead_counts"] == 0
+    # The learned brake lead follows each move's own overshoot, which can differ
+    # by a count or two with when a command lands; anything wider would hide a
+    # change in the firmware's lead learning.
+    assert tolerance["lead_counts"] <= 2
 
 
 def test_every_baseline_file_is_in_the_index():
