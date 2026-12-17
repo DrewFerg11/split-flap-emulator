@@ -17,7 +17,7 @@
 # fails if the report shows it skipped.
 #
 # Needs: build/qemu/lib/libqemu-xtensa.so and build/qemu/src/pc-bios (qemu/build.sh,
-# cached by CI / QEMU Build), and network access for the release assets, the
+# cached by CI / QEMU), and network access for the release assets, the
 # firmware fetch and pip.
 
 set -uo pipefail

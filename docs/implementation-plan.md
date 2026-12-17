@@ -149,16 +149,16 @@ Workflow `name:` values are grouped by function, so they sort together in the Ac
 | CI / Lint | `ci-lint.yml` | ruff, clang-format, actionlint | PR, push |
 | CI / Test | `ci-test.yml` | pytest (3.11 to 3.13), C tests with sanitizers | PR, push |
 | CI / Native | `ci-native.yml` | Build firmware at the pinned ref, run native scenarios | PR |
-| CI / QEMU Build | `ci-qemu-build.yml` | Build and cache QEMU | weekly, PR and push (paths: `qemu/**`) |
-| CI / QEMU | `ci-qemu.yml` | QEMU-mode scenarios | PR (paths), nightly |
+| CI / QEMU | `ci-qemu.yml` | Build and cache QEMU; QEMU-mode scenarios | PR (paths), push (paths: `qemu/**`), nightly, weekly rebuild |
 | CI / Container | `ci-container.yml` | Build the image without publishing | PR |
+| CI / Docs | `ci-docs.yml` | Build the documentation site and check its links | PR, push |
 | CI / Labeler | `ci-labeler.yml` | Conventional Commit title check and labels | PR |
 | CI / Nightly | `ci-nightly.yml` | Soak, fault matrix, firmware head | cron |
 | Security / CodeQL | `security-codeql.yml` | C and Python analysis | PR, weekly |
 | Security / Dependencies | `security-dependencies.yml` | Dependency review | PR |
-| Release / Gate | `release-gate.yml` | Released firmware binaries in QEMU mode; needs approval in the `release` environment | tag push |
-| Release / Container | `release-container.yml` | Publish the image to GHCR | after the gate passes |
-| Release / GitHub Release | `release-github.yml` | Create the release and notes | after the gate passes |
+| Release | `release.yml` | Gate (released firmware binaries in QEMU mode; needs approval in the `release` environment), then publish the image to GHCR and create the release | tag push |
+| Reusable / Native | `reusable-native.yml` | Native scenarios against a given firmware ref, called from the firmware repository | `workflow_call` |
+| Reusable / Native self-test | `reusable-native-selftest.yml` | Calls Reusable / Native from this repository to check the call works | manual |
 
 Required status checks on `main` are added to the branch ruleset by the maintainer once these workflows exist.
 
@@ -166,7 +166,7 @@ Required status checks on `main` are added to the branch ruleset by the maintain
 
 - The maintainer creates and pushes a semantic-version tag locally (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a release
   candidate). Only repository admins can create `v*` tags.
-- Pushing the tag starts Release / Gate. It runs in the `release` environment, whose only approver is the repository
+- Pushing the tag starts the Release workflow's gate. It runs in the `release` environment, whose only approver is the repository
   admin. Nothing is published until that approval is given and the gate passes.
 - No workflow creates tags or releases without that approval.
 

@@ -53,6 +53,6 @@ resolve), and update it deliberately. The scenarios and tools come from `emulato
 
 ## Trying a call
 
-`CI / Reusable Self-test` is a scratch caller that runs by hand
+`Reusable / Native self-test` (`reusable-native-selftest.yml`) is a scratch caller that runs by hand
 (`workflow_dispatch`) with a firmware ref and calls the workflow from this
 repository.

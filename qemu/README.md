@@ -24,7 +24,7 @@ bash tools/dev.sh bash qemu/build.sh        # result: build/qemu/lib/libqemu-xte
 ```
 
 The first build compiles all of QEMU's Xtensa target and takes a long time;
-`CI / QEMU Build` caches the result keyed on the pin, the build script, the ABI
+`CI / QEMU` (its `library` job) caches the result keyed on the pin, the build script, the ABI
 record and the development image, and rebuilds from scratch weekly.
 
 ## Launcher

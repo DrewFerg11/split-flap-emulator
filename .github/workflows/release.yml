@@ -1,0 +1,225 @@
+# Release (plan P10.1). A release starts when the maintainer pushes a
+# semantic-version tag from main (vX.Y.Z, or vX.Y.Z-rc.N for a release
+# candidate); no workflow creates tags, and only repository admins can push
+# v* tags (the "release tags" ruleset).
+#
+#   check            the tag has the release format and its commit is on main
+#   gate             waits for the admin's approval (the `release` environment,
+#                    which only deploys from v* tags), then runs the checks in
+#                    tools/run_release_gate.sh against the tagged commit and
+#                    keeps the results as an artifact
+#   container        builds the image from the tagged commit, smoke-tests it and
+#                    publishes it to GitHub's container registry
+#   github-release   publishes the GitHub release with the gate's evidence
+#
+# The last two need `gate`, so nothing is published without the approval and a
+# passing gate, and this workflow has no other trigger, so they cannot be run by
+# hand to skip it. A release candidate publishes as a pre-release: the image
+# gets its own tag and not `latest`, and the GitHub release is marked a
+# pre-release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tag and origin/main, to tell whether the tag is on main
+          persist-credentials: false
+      - id: tag
+        run: python3 tools/release.py tag "$GITHUB_REF_NAME" --github-output
+
+  gate:
+    name: gate
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: release # required reviewer: the repo admin
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # the run's approval history
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      # The environment's required reviewers decide who may approve. Check that it
+      # was the owner, so that a reviewer added to the environment later cannot
+      # release without this failing.
+      - name: Check that the owner approved the gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          mkdir -p build/gate-evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > build/gate-evidence/approvals.json
+          python3 tools/release.py approvers --owner "$OWNER" --file build/gate-evidence/approvals.json
+      # The QEMU library, as CI / QEMU restores it (same key; built on a miss).
+      - id: qemu
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/qemu
+          key: qemu-${{ runner.os }}-${{ hashFiles('qemu/qemu.json', 'qemu/build.sh', 'qemu/abi.json', 'Dockerfile.dev') }}
+      - if: steps.qemu.outputs.cache-hit != 'true'
+        run: bash tools/dev.sh bash qemu/build.sh
+      - name: Run the gate's checks
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: bash tools/dev.sh bash tools/run_release_gate.sh build/gate-evidence "$TAG" "$SHA"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f build/gate-evidence/summary.md ]; then
+            cat build/gate-evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gate-evidence
+          path: build/gate-evidence
+          if-no-files-found: error
+
+  # The image carries no firmware (it fetches and builds the pinned release at
+  # run time); the smoke test checks that, and runs a scenario from an empty
+  # cache, before anything is pushed. A release candidate gets only its own
+  # version tag; `latest` moves only for a release that is not a pre-release.
+  # GitHub creates the package on the first push. The repository must be
+  # allowed to write to it (Actions access in the package's settings) for
+  # later pushes.
+  container:
+    name: build, test and publish the image
+    needs: [check, gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/split-flap-emulator" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+        run: |
+          docker build \
+            --build-arg "VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -t "$IMAGE:$VERSION" .
+      - name: Smoke-test before publishing
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+        run: bash tools/container-smoke.sh "$IMAGE:$VERSION" "$VERSION"
+      - id: push
+        name: Publish
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          if [ "$PRERELEASE" != "true" ]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          fi
+          reference="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")"
+          digest="${reference#*@}"
+          case "$digest" in sha256:*) ;; *) echo "::error::no digest for the pushed image"; exit 1 ;; esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published \`$IMAGE:$VERSION\` (\`$digest\`)." >> "$GITHUB_STEP_SUMMARY"
+
+  # It never creates or moves a tag: the tag must already exist and must still
+  # name the commit that was gated, before and after the release is created. If
+  # the tag moved, the release is deleted (the tag is left alone) and the job
+  # fails. A release candidate (or any 0.x version) is marked a pre-release. An
+  # existing release for the tag is never overwritten: creating it fails.
+  github-release:
+    name: publish the release
+    needs: [check, gate, container]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      SHA: ${{ needs.check.outputs.sha }}
+      IMAGE: ${{ needs.container.outputs.image }}
+      DIGEST: ${{ needs.container.outputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gate-evidence
+          path: evidence
+      - name: Write the notes and package the evidence
+        run: |
+          python3 -m zipfile -c gate-evidence.zip evidence
+          python3 tools/release.py notes \
+            --version "$VERSION" --tag "$TAG" --sha "$SHA" \
+            --image "$IMAGE:$VERSION" --digest "$DIGEST" \
+            --gate-run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --out notes.md
+      - name: Create the release
+        run: |
+          tag_commit() {
+            local type sha
+            read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object|"\(.type) \(.sha)"')
+            if [ "$type" = tag ]; then
+              sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)"
+            fi
+            echo "$sha"
+          }
+          if [ "$(tag_commit)" != "$SHA" ]; then
+            echo "::error::$TAG no longer names the gated commit $SHA"
+            exit 1
+          fi
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" gate-evidence.zip \
+            --title "Split-Flap Emulator $VERSION" \
+            --notes-file notes.md \
+            --verify-tag \
+            "${flags[@]}"
+          if [ "$(tag_commit)" != "$SHA" ]; then
+            gh release delete "$TAG" --yes
+            echo "::error::$TAG moved while the release was being created; the release was deleted"
+            exit 1
+          fi
+          echo "Published [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"

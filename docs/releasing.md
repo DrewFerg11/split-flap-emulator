@@ -13,7 +13,7 @@ A version with major number 0 (`v0.1.0`) is also a pre-release.
 
 ## The chain
 
-Pushing the tag starts **Release / Gate** (`release-gate.yml`):
+Pushing the tag starts **Release** (`release.yml`), four jobs in one run:
 
 1. **check the tag.** The tag has the release format and its commit is on
    `main`.
@@ -21,14 +21,12 @@ Pushing the tag starts **Release / Gate** (`release-gate.yml`):
    environment, which only deploys from `v*` tags), then runs
    `tools/run_release_gate.sh` against the tagged commit and keeps the results
    as the `gate-evidence` artifact.
-3. **container** (`release-container.yml`, *Release / Container*). Builds the
-   image from the tagged commit, smoke-tests it, publishes it.
-4. **github release** (`release-github.yml`, *Release / GitHub Release*).
-   Publishes the release with the evidence attached.
+3. **container.** Builds the image from the tagged commit, smoke-tests it,
+   publishes it.
+4. **github release.** Publishes the release with the evidence attached.
 
-Steps 3 and 4 are called workflows that run only if the gate succeeded, and
-they have no other trigger, so nothing is published without the approval and a
-passing gate.
+Steps 3 and 4 run only if the gate succeeded, and the workflow has no other
+trigger, so nothing is published without the approval and a passing gate.
 
 ## Who can approve
 
@@ -91,7 +89,7 @@ Use a release candidate to exercise the whole chain.
    git push origin v0.1.0-rc.1
    ```
 
-3. In **Actions**, open the *Release / Gate* run and approve the `release`
+3. In **Actions**, open the *Release* run and approve the `release`
    deployment.
 4. When the run finishes, check the release page and the package, and read the
    gate's summary.
