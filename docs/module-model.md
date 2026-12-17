@@ -82,11 +82,11 @@ The numbers come from the bench:
 | Back-EMF constant `ke` | 3.622 mV*s/rad | The motor runs the drum at 78 rpm at full duty (3167 rad/s at the shaft) drawing 89 mA (`core/current.h`): 12 V - 6 ohm * 0.089 A = `ke` * 3167 rad/s. |
 | Winding resistance | 6 ohm | Unchanged. |
 | Rotor inertia | 7e-9 kg*m^2 | An N20 rotor. It sets how far a braked drum runs on; see below. Not measured. |
-| Drum inertia | 5e-5 kg*m^2 | Unchanged; behind the gearbox it adds 3e-13 kg*m^2 at the shaft. |
+| Drum inertia | 5e-5 kg*m^2 | Unchanged; behind the gearbox it adds 3.3e-10 kg*m^2 at the shaft (5e-5 / 387.7^2), under 5 % of the rotor. |
 
 The step uses the exact solution of the shaft's motion while it turns one way
 (`sfemu_motor_step`), so it stays accurate and stable at any physics step,
-even far beyond the mechanical time constant of about 3.2 ms.
+even far beyond the mechanical time constant of about 3.3 ms.
 
 ## Motor friction and the start-up threshold
 
