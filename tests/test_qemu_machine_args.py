@@ -56,17 +56,24 @@ def test_an_unknown_chip_is_an_error_naming_the_choices(monkeypatch):
         machine_arguments("esp8266", FLASH, PC_BIOS)
 
 
-def test_console_tests_are_skipped_on_a_chip_without_a_console_on_uart0(monkeypatch):
-    from split_flap_emulator.qemu_console import CONSOLE_UNAVAILABLE, missing_pieces
+def test_the_esp32s3_console_is_the_only_serial_port_given():
+    """The launcher binds the bus as the S3's second serial port and refuses a
+    command line that does not give it exactly one, the console, first."""
+    arguments = machine_arguments("esp32s3", FLASH, PC_BIOS)
+    assert arguments.count("-serial") == 1
+    assert arguments[arguments.index("-serial") + 1] == "mon:stdio"
+    # The ESP32 machine's bus does not use a serial port, so it gives none.
+    assert "-serial" not in machine_arguments("esp32", FLASH, PC_BIOS)
+
+
+def test_missing_pieces_names_the_unset_variables_on_either_chip(monkeypatch):
+    from split_flap_emulator.qemu_console import missing_pieces
 
     for name in ("SFEMU_QEMU_LAUNCHER", "SFEMU_QEMU_LIB", "SFEMU_QEMU_SRC", "SFEMU_FLASH_IMAGE"):
         monkeypatch.setenv(name, "set")
-    monkeypatch.setenv("SFEMU_QEMU_CHIP", "esp32")
-    assert missing_pieces() == []
-    monkeypatch.setenv("SFEMU_QEMU_CHIP", "esp32s3")
-    assert missing_pieces() == [CONSOLE_UNAVAILABLE]
-    # A test that only watches the boot opts out of the console requirement.
-    assert missing_pieces(console=False) == []
-    # The requirement is in addition to unset pieces.
+    for chip in ("esp32", "esp32s3"):
+        monkeypatch.setenv("SFEMU_QEMU_CHIP", chip)
+        assert missing_pieces() == []
     monkeypatch.delenv("SFEMU_QEMU_LIB")
-    assert missing_pieces() == ["SFEMU_QEMU_LIB", CONSOLE_UNAVAILABLE]
+    monkeypatch.delenv("SFEMU_MODULE", raising=False)
+    assert missing_pieces("SFEMU_MODULE") == ["SFEMU_QEMU_LIB", "SFEMU_MODULE"]

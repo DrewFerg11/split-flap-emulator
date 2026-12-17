@@ -131,3 +131,29 @@ def test_summary_lists_skipped_matching_and_differing_reports(tmp_path):
     empty = tmp_path / "none"
     empty.mkdir()
     assert "No parity reports." in invoke("summary", empty).stdout
+
+
+def load_tool():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("check_parity_module", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_positions_left_unchecked_still_compare_everything_else(tmp_path):
+    tool = load_tool()
+    qemu = make_run(tmp_path / "qemu", "qemu", positions=(5.0, 12.0))
+    native = make_run(tmp_path / "native", "native", positions=(14.0, 12.0))
+    report = tool.compare(qemu, native, positions_unchecked="known overshoot")
+    # The 9-flap gap is measured and reported, but does not make the runs differ.
+    assert report["status"] == "match"
+    assert report["positions_unchecked"] == "known overshoot"
+    assert abs(report["largest_position_gap_flaps"] - 9.0) < 1e-9
+    assert "positions not compared: known overshoot" in tool.markdown([report])
+    # Steps, modules and flap counts are still compared.
+    other = make_run(tmp_path / "fewer", "native", positions=(14.0,))
+    assert tool.compare(qemu, other, positions_unchecked="known overshoot")["status"] == "differs"
+    # Without the reason, the same gap differs.
+    assert tool.compare(qemu, native)["status"] == "differs"
