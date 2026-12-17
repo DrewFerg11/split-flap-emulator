@@ -16,6 +16,9 @@ from split_flap_emulator.yamlio import UniqueKeyLoader
 # Faults that cut a module's supply for a while and then restore it. A brownout
 # is the short kind: the supply sags below the reset threshold and recovers.
 POWER_FAULT_KINDS = {"power_loss", "brownout"}
+# A fault timed relative to its step must still be in the future when the
+# request reaches a model that keeps running meanwhile.
+MIN_RELATIVE_FAULT_MS = 100
 BROWNOUT_DEFAULT_MS = 10
 MAX_POWER_LOSS_MS = 600_000
 
@@ -53,6 +56,9 @@ class Transport(Protocol):
         """Wait until all modules are idle and the bus has stayed quiet for quiet_ms."""
 
     def drum(self, module: int, timeout_s: float) -> Drum: ...
+
+    def now_ms(self, timeout_s: float) -> int:
+        """The simulated clock, in whole milliseconds."""
 
     def schedule_fault(
         self, module: int, kind: str, at_ms: int, timeout_s: float, duration_ms: int | None = None
@@ -146,12 +152,19 @@ def _step(raw, path: str) -> Step:
                 )
             return Step(action, args)
         case "inject_fault":
-            data = _mapping(value, path, {"module", "kind", "at_ms"}, {"duration_ms"})
+            data = _mapping(value, path, {"module", "kind"}, {"at_ms", "in_ms", "duration_ms"})
             args = {
                 "module": _integer(data["module"], f"{path}.module", 1),
                 "kind": _text(data["kind"], f"{path}.kind"),
-                "at_ms": _integer(data["at_ms"], f"{path}.at_ms", 0),
             }
+            # Exactly one of an absolute time and a time from this step, so a
+            # fault can follow a point in the scenario (after the Nth move).
+            if ("at_ms" in data) == ("in_ms" in data):
+                raise ScenarioError(f"{path}: expected exactly one of at_ms and in_ms")
+            if "at_ms" in data:
+                args["at_ms"] = _integer(data["at_ms"], f"{path}.at_ms", 0)
+            else:
+                args["in_ms"] = _integer(data["in_ms"], f"{path}.in_ms", MIN_RELATIVE_FAULT_MS)
             if args["kind"] in POWER_FAULT_KINDS:
                 if "duration_ms" not in data and args["kind"] == "power_loss":
                     raise ScenarioError(f"{path}: power_loss needs duration_ms")
@@ -305,7 +318,11 @@ class Executor:
                     case "assert_flap":
                         self._assert_flap(value, scenario)
                     case "inject_fault":
-                        self.transport.schedule_fault(**value, timeout_s=scenario.timeout_s)
+                        fault = dict(value)
+                        if "in_ms" in fault:
+                            now = self.transport.now_ms(scenario.timeout_s)
+                            fault["at_ms"] = now + fault.pop("in_ms")
+                        self.transport.schedule_fault(**fault, timeout_s=scenario.timeout_s)
                     case "set_bus_noise":
                         self.transport.set_bus_noise(**value, timeout_s=scenario.timeout_s)
             except (ScenarioFailure, BackendError, OSError) as exc:

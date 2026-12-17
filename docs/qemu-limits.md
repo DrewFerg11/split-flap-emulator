@@ -11,10 +11,11 @@ limits shared by both modes.
 
 - **The real controller binary.** The image is the firmware repository's
   released ESP32-S3 controller build, checked against pinned checksums
-  (`qemu/controller-release.json`). It boots through the ROM and bootloader into
-  the application; once the firmware's console is on UART0 it will also print
-  its banner and help text and answer its console. A build that compiles but
-  does not boot is found here and not in native mode.
+  (`qemu/controller-release.json`): the release's QEMU build of the controller,
+  which is the production source with the radio fixed off and DIO flash (see
+  below). It boots through the ROM and bootloader into the application, prints
+  its banner and help text on UART0 and answers its console. A build that
+  compiles but does not boot is found here and not in native mode.
 - **The protocol end to end.** Enumeration, placement, pings, flap moves,
   homing and calibration run between the controller and the modules over the
   simulated bus, paced at the bus's baud rate.
@@ -30,13 +31,14 @@ limits shared by both modes.
 
 ## What it cannot check
 
-- **The controller's console and pins, for now.** The released S3 image runs, but
-  its release candidates put the console on USB-CDC, which QEMU does not model,
-  and the launcher's pin and UART callbacks exist only for the ESP32 machine.
-  The firmware plans a console on UART0 for its next controller release; until
-  then the tests that drive the controller skip on an S3 image, with that reason,
-  and the scenarios run in native mode. Pin observation on the S3 is still to be
-  solved.
+- **The exact production image.** QEMU mode runs the release's QEMU build, not
+  the production one. The emulated chip has no radio, so the production image
+  stalls in the radio's calibration; and the S3 machine returns bad data for QIO
+  flash reads, so the production image loses its settings at boot. The QEMU
+  build differs only in those two settings (radio fixed off, DIO flash), so the
+  network code (Wi-Fi, the web UI, MQTT, update checks) is not run in QEMU mode,
+  and neither is the production flash mode. The reasons and the alternatives
+  are recorded in #125.
 - **Other controller chips.** Only the ESP32-S3 controller is built and released
   by the firmware repository. The ESP32 machine and its callbacks remain in the
   launcher (`SFEMU_QEMU_CHIP=esp32`) for a controller image built for it.
@@ -55,9 +57,10 @@ limits shared by both modes.
   at a particular moment.
 - **Where a drum stops.** The drum and motor model stops a moving drum much
   later than the firmware's default brake lead assumes
-  ([module model](module-model.md), "Known limit: stopping distance"). The
-  scenarios assert that a move completes and names the flap asked for, not the
-  position reached.
+  ([module model](module-model.md), "Known limit: stopping distance"): in the
+  three-module scenario every home and move ends more than a revolution past its
+  target, in both modes (#130). The scenarios assert that a move completes and
+  names the flap asked for, not the position reached.
 - **Bus effects finer than a lockstep window.** A module byte that starts and
   ends inside one window reaches the other receivers at its end, and two head
   edges inside one pump coalesce into the level the chain holds.
@@ -75,8 +78,13 @@ limits shared by both modes.
 | `differs` | The runs disagree. The detail names the step list, module set, flap count or drum position that differs, and the test fails. |
 | `skipped` | There was no native run to compare. Native mode needs a firmware revision with the cooperative controller entry point; at a pin without it, only the QEMU side runs and the table says so. |
 
-The position tolerance, 1 flap by default, is a starting value. Because the
-stopping distance depends on when the controller applies the brake, the first
-comparisons on a pin that supports both modes should set the tolerance from
-what the reports show; a loose limit hides real differences and a tight one
-reports timing noise.
+The position tolerance is 1 flap. The first comparisons against the released
+S3 image (`fw/controller/v0.1.0-rc.4`) were within 0.25 flaps in four of the
+five core scenarios. The exception is the three-module scenario, whose homes
+and moves overshoot by more than a revolution (#130). Those long moves turn the
+difference in when the controller's commands land into a gap that depends on
+the machine (3.6 to 3.8 flaps on a workstation, 8.9 on a CI runner), so no
+tolerance means anything there. Its drum positions are left out of the
+comparison (`positions not compared` in the table, with the gap still shown)
+and its steps, modules and flap counts are compared as usual, until #130 is
+fixed (`tests/test_cli_qemu_scenarios.py`).

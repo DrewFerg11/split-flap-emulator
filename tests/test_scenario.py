@@ -43,6 +43,10 @@ class Wall:
         self.calls.append(("drum", module))
         return Drum(self.position, 52)
 
+    def now_ms(self, timeout_s):
+        self.calls.append(("now",))
+        return 2_000
+
     def schedule_fault(self, module, kind, at_ms, timeout_s, duration_ms=None):
         self.calls.append(
             ("fault", module, kind, at_ms) + (() if duration_ms is None else (duration_ms,))
@@ -99,6 +103,25 @@ def test_power_faults_carry_a_duration(tmp_path):
     ]
 
 
+def test_a_fault_timed_from_its_step_lands_that_far_after_the_clock(tmp_path):
+    path = write_scenario(
+        tmp_path,
+        """
+        - inject_fault: {module: 1, kind: motor_dead, in_ms: 300}
+        - inject_fault: {module: 2, kind: brownout, in_ms: 100, duration_ms: 5}
+        """,
+    )
+    wall = Wall()
+    Executor(wall).run(load(path))
+    # The clock reads 2000 ms each time; each fault lands in_ms after it.
+    assert wall.calls == [
+        ("now",),
+        ("fault", 1, "motor_dead", 2_300),
+        ("now",),
+        ("fault", 2, "brownout", 2_100, 5),
+    ]
+
+
 def test_reports_physical_error_with_step_context(tmp_path):
     scenario = load(write_scenario(tmp_path, "- assert_flap: {module: 1, flap: 0}"))
     with pytest.raises(ScenarioFailure, match=r"example, step 1 .*expected flap 0.*51.500"):
@@ -149,6 +172,12 @@ def test_wait_for_all_reports_only_missing_lines(tmp_path):
             "- inject_fault: {module: 1, kind: reset, at_ms: 5, duration_ms: 20}",
             "only power_loss and brownout take one",
         ),
+        ("- inject_fault: {module: 1, kind: reset}", "exactly one of at_ms and in_ms"),
+        (
+            "- inject_fault: {module: 1, kind: reset, at_ms: 5, in_ms: 200}",
+            "exactly one of at_ms and in_ms",
+        ),
+        ("- inject_fault: {module: 1, kind: reset, in_ms: 99}", "steps[1].inject_fault.in_ms"),
         ("- set_bus_noise: {drop_ppm: 10}", "missing seed"),
         ("- set_bus_noise: {seed: 4294967296}", "steps[1].set_bus_noise.seed"),
         (
