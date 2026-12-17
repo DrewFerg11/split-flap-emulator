@@ -55,12 +55,6 @@ limits shared by both modes.
   run, so two runs of one script agree on module behaviour but not on the last
   count of a status read. Scenarios therefore assert outcomes, not counts read
   at a particular moment.
-- **Where a drum stops.** The drum and motor model stops a moving drum much
-  later than the firmware's default brake lead assumes
-  ([module model](module-model.md), "Known limit: stopping distance"): in the
-  three-module scenario every home and move ends more than a revolution past its
-  target, in both modes (#130). The scenarios assert that a move completes and
-  names the flap asked for, not the position reached.
 - **Bus effects finer than a lockstep window.** A module byte that starts and
   ends inside one window reaches the other receivers at its end, and two head
   edges inside one pump coalesce into the level the chain holds.
@@ -78,13 +72,14 @@ limits shared by both modes.
 | `differs` | The runs disagree. The detail names the step list, module set, flap count or drum position that differs, and the test fails. |
 | `skipped` | There was no native run to compare. Native mode needs a firmware revision with the cooperative controller entry point; at a pin without it, only the QEMU side runs and the table says so. |
 
-The position tolerance is 1 flap. The first comparisons against the released
-S3 image (`fw/controller/v0.1.0-rc.4`) were within 0.25 flaps in four of the
-five core scenarios. The exception is the three-module scenario, whose homes
-and moves overshoot by more than a revolution (#130). Those long moves turn the
-difference in when the controller's commands land into a gap that depends on
-the machine (3.6 to 3.8 flaps on a workstation, 8.9 on a CI runner), so no
-tolerance means anything there. Its drum positions are left out of the
-comparison (`positions not compared` in the table, with the gap still shown)
-and its steps, modules and flap counts are compared as usual, until #130 is
-fixed (`tests/test_cli_qemu_scenarios.py`).
+The position tolerance is 1 flap. Against the released S3 image
+(`fw/controller/v0.1.0-rc.4`) every core scenario ends with each drum within
+0.01 flaps of the native run. A braked drum stops within milliseconds
+([module model](module-model.md), "The drive"), so when exactly the
+controller's commands land barely moves where it stops. Before the gearbox was
+modelled, moves overshot by more than a revolution and the same scenario ended
+3.6 to 8.9 flaps apart between the modes (#130).
+
+`tools/check_parity.py` can still leave a scenario's positions out of the
+comparison, with a reason shown in the table, should a later model limit call
+for it; no scenario uses that today.
