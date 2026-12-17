@@ -35,15 +35,6 @@ CORE = [
     ("bus-timeouts-and-recovery", "three-modules", "[1] no reply"),
 ]
 
-# Scenarios whose drum positions are not compared between the modes, and why.
-# In three-modules every home and move runs on more than a drum revolution
-# past its target in both modes (the model's stopping distance, #130). Those
-# long moves turn the difference in when the controller's commands land into a
-# gap that depends on the machine: 3.6 to 3.8 flaps on a workstation, 8.9 on a
-# CI runner. The steps, modules and flap counts are still compared. Remove the
-# entry when #130 is fixed.
-POSITIONS_UNCHECKED = {"three-modules": "moves overshoot by more than a revolution (#130)"}
-
 
 def qemu_identity(tmp_path):
     fetch_path = Path(os.environ["SFEMU_FLASH_IMAGE"]).with_name("firmware-source.json")
@@ -97,9 +88,7 @@ def write_parity(directory, scenario, hardware, qemu_run, tmp_path):
             scenario, hardware, "native", native_run, os.environ["SFEMU_NATIVE_BUILD_INFO"]
         )
         assert status == 0, "the scenario passes in QEMU mode but fails in native mode"
-        report = check_parity.compare(
-            qemu_run, native_run, positions_unchecked=POSITIONS_UNCHECKED.get(scenario)
-        )
+        report = check_parity.compare(qemu_run, native_run)
     (directory / f"{scenario}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
