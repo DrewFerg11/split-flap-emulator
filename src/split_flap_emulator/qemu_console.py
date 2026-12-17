@@ -212,6 +212,10 @@ class ModelTransport:
         """Read the current clock and idle duration, with an optional module snapshot."""
         return self._state(time.monotonic() + timeout_s, module)
 
+    def now_ms(self, timeout_s: float) -> int:
+        """The simulated clock, in whole milliseconds."""
+        return self.observe(timeout_s).time_ns // 1_000_000
+
     def observe_bus(self, timeout_s: float) -> BusObservation:
         """Read the cumulative on-wire byte and collision group counts."""
         fields = self._request("bus", time.monotonic() + timeout_s)
