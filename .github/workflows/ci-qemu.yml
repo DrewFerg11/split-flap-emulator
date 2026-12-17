@@ -61,9 +61,11 @@ on:
     - cron: "43 3 * * *" # nightly: the boot
     - cron: "17 5 * * 1" # weekly: the library from scratch
 
-# Per event as well as per ref, so a push to main never cancels a scheduled run.
+# Per event, ref and cron line, so a push to main never cancels a scheduled run
+# and the nightly boot and the weekly library build (scheduled runs often start
+# late, so they can overlap) never cancel each other.
 concurrency:
-  group: ci-qemu-${{ github.event_name }}-${{ github.ref }}
+  group: ci-qemu-${{ github.event_name }}-${{ github.ref }}-${{ github.event.schedule }}
   cancel-in-progress: true
 
 permissions:
@@ -91,7 +93,8 @@ jobs:
         run: bash tools/dev.sh bash qemu/build.sh
       - name: Check the callback ABI against the library
         run: |
-          bash tools/dev.sh python3 tools/check_qemu_abi.py             --source build/qemu/src --library build/qemu/lib/libqemu-xtensa.so
+          bash tools/dev.sh python3 tools/check_qemu_abi.py \
+            --source build/qemu/src --library build/qemu/lib/libqemu-xtensa.so
       # The launcher's `--version` must load the real library and find every
       # export in the ABI record; configuring with SFEMU_QEMU_LIB set adds
       # that test to ctest.
