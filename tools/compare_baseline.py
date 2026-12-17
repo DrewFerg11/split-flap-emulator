@@ -13,6 +13,13 @@ MOVE = re.compile(
     r"^\[(?P<module>\d+)\] (?:at flap (?P<flap>\d+): showing -?\d+\.\d+,|move done:)"
     r" error (?P<error>[+-]\d+) counts, lead now (?P<lead>-?\d+), peak \d+ mA$"
 )
+# What a calibration measures and keeps, compared exactly: the counts per
+# revolution `cal` measured, and the flap offset `here` saved.
+CPR = re.compile(r"^\[(?P<module>\d+)\] cpr (?P<value>\d+) counts/rev \(was ")
+FOFF = re.compile(
+    r"^\[(?P<module>\d+)\] was reading flap -?\d+\.\d+; foff -?\d+ -> (?P<value>-?\d+), "
+    r"so this is now flap \d+ \(saved\)$"
+)
 IDENTITY = ("scenario", "mode", "speed", "seed")
 METRICS = ("error_counts", "lead_counts", "step_seconds")
 
@@ -41,7 +48,13 @@ def measure(run: Path) -> dict:
             raise ValueError(f"{run}: invalid duration at step {index}")
         steps.append({"action": event["action"], "step_seconds": elapsed})
     moves = []
+    calibrations = []
     for line in (run / "console.log").read_text(encoding="utf-8").splitlines():
+        for kind, pattern in (("counts_per_revolution", CPR), ("flap_offset", FOFF)):
+            if found := pattern.match(line.strip()):
+                calibrations.append(
+                    {"module": int(found["module"]), "kind": kind, "value": int(found["value"])}
+                )
         if match := MOVE.fullmatch(line.strip()):
             moves.append(
                 {
@@ -51,7 +64,13 @@ def measure(run: Path) -> dict:
                     "lead_counts": int(match["lead"]),
                 }
             )
-    return {"schema": 1, "identity": identity, "steps": steps, "moves": moves}
+    return {
+        "schema": 1,
+        "identity": identity,
+        "steps": steps,
+        "moves": moves,
+        "calibrations": calibrations,
+    }
 
 
 def compare(baseline: dict, actual: dict) -> list[str]:
@@ -70,8 +89,18 @@ def compare(baseline: dict, actual: dict) -> list[str]:
         raise ValueError("scenario, backend, speed or seed differs from the baseline")
 
     differences = []
-    for collection, keys in (("steps", ("action",)), ("moves", ("module", "flap"))):
-        expected, observed = baseline[collection], actual[collection]
+    collections = (
+        ("steps", ("action",)),
+        ("moves", ("module", "flap")),
+        ("calibrations", ("module", "kind", "value")),
+    )
+    for collection, keys in collections:
+        # A baseline from before calibrations were recorded has none; a run that
+        # prints one then differs, so the baseline is re-captured, not skipped.
+        expected = (
+            baseline.get(collection, []) if collection == "calibrations" else baseline[collection]
+        )
+        observed = actual[collection]
         if not isinstance(expected, list):
             raise ValueError(f"baseline {collection} must be an array")
         if len(expected) != len(observed):

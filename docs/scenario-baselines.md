@@ -2,9 +2,11 @@
 
 Run a scenario with the same backend, speed and seed used by its baseline.
 The comparison tool reads the run artifacts documented in the
-[CLI guide](cli.md). It compares the ordered steps and the controller's
+[CLI guide](cli.md). It compares the ordered steps, the controller's
 move completions, including the target flap, signed error and learned brake
-lead in encoder counts.
+lead in encoder counts, and the results of a calibration: the counts per
+revolution `cal` measured and the flap offset `here` saved, which must match
+exactly.
 
 ```sh
 python tools/compare_baseline.py check runs/example path/to/baseline.json
@@ -39,7 +41,8 @@ again without paying for the build and the run.
 | --- | --- | --- |
 | `three-modules` | 10 counts | Three homes and three flap moves, with their signed errors and learned leads. |
 | `stall-and-recover` | 10 counts | The step sequence and its one move, the rest move a home ends on. |
-| `mixed-wall-enumeration`, `calibrate-module`, `bus-timeouts-and-recovery`, `self-test` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
+| `calibrate-module` | 0 | The step sequence and the calibration: 10856 counts per revolution measured, and the flap offset saved. |
+| `mixed-wall-enumeration`, `bus-timeouts-and-recovery`, `self-test` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
 | `table-21x3-move` (slow) | 10 counts | The 126 move completions of the 63-module table. |
 
 Native runs reproduce exactly. With the geared drive model
