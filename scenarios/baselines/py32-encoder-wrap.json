@@ -1,0 +1,635 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "Encoder passes the PY32's 16-bit wrap repeatedly while moving and homing",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.12958875599997555
+    },
+    {
+      "action": "send",
+      "step_seconds": 8.736000381759368e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.09620398500010197
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.773000677640084e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 1.118270038999981
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.461999873863533e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2836358129998189
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.201999894983601e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.27945731799991336
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.242000381462276e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2898025000004054
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.1920000007376075e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2809499610002604
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.740999768022448e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2817954299998746
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.291999852692243e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2794038760002877
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.110999493103009e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.29109377399981895
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.272000064200256e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28153216800001246
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.1920000007376075e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2792002100004538
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.321999535430223e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.29137452699978894
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.012000085320324e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2793838119996508
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.910999789193738e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2797123330001341
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.1140002546599135e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2769284460000563
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.222000592970289e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2893013329994574
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.0024898110004869523
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.440000677481294e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.27619463200062455
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.4940007834811695e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2756737820000126
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.102000043028966e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2904621039997437
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.472000677604228e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.27433412700065674
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.421999387384858e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2782046659995103
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.190999556565657e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2794125880000138
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.3220004449249245e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.293962196999928
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.333999747061171e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28038526300042577
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.931000487180427e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.281608487000085
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.762999873899389e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.27904466900054103
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.80100004299311e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2919460279999839
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.253999683598522e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2765693970004577
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.9809999584103934e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.29822966199935763
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.662000487267505e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.3159108339996237
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.002472775000569527
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.272000064200256e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28911166800025967
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.782000127714127e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2880970749993139
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.172000212245621e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2775102909999987
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.459999556478579e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.29242100099963864
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.992000296828337e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28517134800040367
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.111999937274959e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28993987100056984
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.473000212281477e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2883884960001524
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.603000656468794e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.302123149000181
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.5119993450935e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28892100299981394
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.2563999916892499e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28014930999961507
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.573000064236112e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.2938910329994542
+    },
+    {
+      "action": "send",
+      "step_seconds": 6.171000677568372e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.28463444899989554
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.0023996570007511764
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.952000719844364e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.6093116310003097
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.0024375920002057683
+    }
+  ],
+  "moves": [
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -4,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 26,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": -2,
+      "lead_counts": 6
+    },
+    {
+      "module": 1,
+      "flap": 0,
+      "error_counts": 1,
+      "lead_counts": 6
+    }
+  ],
+  "calibrations": [],
+  "tolerances": {
+    "error_counts": 10,
+    "lead_counts": 2,
+    "step_seconds": null
+  }
+}

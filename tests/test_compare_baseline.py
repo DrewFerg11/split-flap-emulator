@@ -130,3 +130,50 @@ def test_hand_edited_tolerances_and_missing_baseline_are_rejected(tmp_path):
     result = invoke("check", reference, tmp_path / "missing.json")
     assert result.returncode == 2
     assert "missing.json" in result.stderr
+
+
+def add_calibration(run, cpr=10856, offset=10862):
+    with (run / "console.log").open("a", encoding="utf-8") as log:
+        log.write(f"[1] cpr {cpr} counts/rev (was 10856; revs agree within 0 counts)\n")
+        log.write(
+            f"[1] was reading flap 13.03; foff 8142 -> {offset}, so this is now flap 0 (saved)\n"
+        )
+
+
+def test_calibration_results_are_pinned_exactly(tmp_path):
+    run = make_run(tmp_path / "run")
+    add_calibration(run)
+    baseline = tmp_path / "baseline.json"
+    result = invoke("capture", run, baseline, "--error-counts", "0", "--lead-counts", "0")
+    assert result.returncode == 0, result.stderr
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    assert data["calibrations"] == [
+        {"module": 1, "kind": "counts_per_revolution", "value": 10856},
+        {"module": 1, "kind": "flap_offset", "value": 10862},
+    ]
+    assert invoke("check", run, baseline).returncode == 0
+
+    for name, options in (("cpr", {"cpr": 10855}), ("offset", {"offset": 10863})):
+        other = make_run(tmp_path / name)
+        add_calibration(other, **options)
+        result = invoke("check", other, baseline)
+        assert result.returncode == 1, name
+        assert "calibrations[" in result.stdout
+
+
+def test_a_baseline_without_calibrations_reports_a_run_that_has_them(tmp_path):
+    run = make_run(tmp_path / "run")
+    baseline = tmp_path / "baseline.json"
+    assert (
+        invoke("capture", run, baseline, "--error-counts", "0", "--lead-counts", "0").returncode
+        == 0
+    )
+    data = json.loads(baseline.read_text(encoding="utf-8"))
+    del data["calibrations"]
+    baseline.write_text(json.dumps(data), encoding="utf-8")
+    assert invoke("check", run, baseline).returncode == 0
+    calibrated = make_run(tmp_path / "calibrated")
+    add_calibration(calibrated)
+    result = invoke("check", calibrated, baseline)
+    assert result.returncode == 1
+    assert "calibrations: expected 0, observed 2" in result.stdout

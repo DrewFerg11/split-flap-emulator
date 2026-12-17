@@ -9,38 +9,50 @@
   "steps": [
     {
       "action": "wait_for",
-      "step_seconds": 0.13477084699999864
+      "step_seconds": 0.132266797000284
     },
     {
       "action": "send",
-      "step_seconds": 1.1311999998042666e-05
+      "step_seconds": 8.276000244222814e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.29341938999999684
+      "step_seconds": 1.800150506999671
     },
     {
       "action": "assert_console",
-      "step_seconds": 5.220000005579095e-06
+      "step_seconds": 4.397999873617664e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 7.715000002406214e-06
+      "step_seconds": 7.584999821119709e-06
     },
     {
       "action": "send",
-      "step_seconds": 1.0439999996947336e-05
+      "step_seconds": 6.081999799789628e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.029037666999997214
+      "step_seconds": 0.042549635999876045
     },
     {
       "action": "wait_settled",
-      "step_seconds": 0.19371091800000073
+      "step_seconds": 0.0023814870000933297
     }
   ],
   "moves": [],
+  "calibrations": [
+    {
+      "module": 1,
+      "kind": "counts_per_revolution",
+      "value": 10856
+    },
+    {
+      "module": 1,
+      "kind": "flap_offset",
+      "value": 10862
+    }
+  ],
   "tolerances": {
     "error_counts": 0,
     "lead_counts": 0,

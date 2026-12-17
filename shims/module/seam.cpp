@@ -126,11 +126,19 @@ void apply_pwm() {
 
 /* ---- the model ---- */
 
+/* A noisy hall sensor chatters at a fixed rate whatever the magnet does: low
+ * for the first half of every period, so it falls once a period. 100 falling
+ * edges a second is well above the 40 a second the firmware allows (a real
+ * pass gives two a drum revolution). */
+const int64_t HALL_NOISE_PERIOD_NS = 10000000;
+
 bool hall_low() {
   if (g_hall_fault == SFEMU_FAULT_HALL_HIGH)
     return false;
   if (g_hall_fault == SFEMU_FAULT_HALL_LOW)
     return true;
+  if (g_hall_fault == SFEMU_FAULT_HALL_NOISY)
+    return g_now % HALL_NOISE_PERIOD_NS < HALL_NOISE_PERIOD_NS / 2;
   return sfemu_drum_hall_low(&g_module.drum);
 }
 
@@ -157,6 +165,28 @@ void physics_step(int64_t base, int64_t dt) {
     g_module = before;
     physics_step(base, dt / 2);
     physics_step(base + dt / 2, dt - dt / 2);
+    return;
+  }
+  if (g_hall_fault == SFEMU_FAULT_HALL_NOISY) {
+    if (g_hall_isr == nullptr)
+      return;
+    /* The chatter falls at every period boundary inside the step: replay the
+     * step to each one and run the interrupt there, at its own time, as the
+     * magnet edge below does. */
+    g_module = before;
+    int64_t stepped = 0;
+    for (int64_t edge = (base / HALL_NOISE_PERIOD_NS + 1) * HALL_NOISE_PERIOD_NS; edge <= base + dt;
+         edge += HALL_NOISE_PERIOD_NS) {
+      if (edge - base > stepped) {
+        sfemu_module_step(&g_module, edge - base - stepped);
+        stepped = edge - base;
+      }
+      if (edge > g_now)
+        g_now = edge;
+      hall_falling();
+    }
+    if (dt > stepped)
+      sfemu_module_step(&g_module, dt - stepped);
     return;
   }
   if (g_hall_fault != SFEMU_FAULT_HALL_RESTORE || hall_was_low ||
@@ -198,6 +228,7 @@ void apply_fault(uint8_t kind) {
   case SFEMU_FAULT_HALL_HIGH:
   case SFEMU_FAULT_HALL_LOW:
   case SFEMU_FAULT_HALL_RESTORE:
+  case SFEMU_FAULT_HALL_NOISY:
     g_hall_fault = kind;
     if (!was_low && hall_low())
       hall_falling();
@@ -302,7 +333,8 @@ void configure(const sfemu_module_truth &truth, Link *link, int64_t physics_step
   g_next_dark_ns = 0;
   g_hall_fault = SFEMU_FAULT_HALL_RESTORE;
   if (resume != nullptr &&
-      (resume->hall_fault == SFEMU_FAULT_HALL_HIGH || resume->hall_fault == SFEMU_FAULT_HALL_LOW))
+      (resume->hall_fault == SFEMU_FAULT_HALL_HIGH || resume->hall_fault == SFEMU_FAULT_HALL_LOW ||
+       resume->hall_fault == SFEMU_FAULT_HALL_NOISY))
     g_hall_fault = resume->hall_fault;
   g_encoder_origin = 0;
   g_encoder_count = 0;

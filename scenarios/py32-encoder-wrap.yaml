@@ -3,8 +3,9 @@ name: Encoder passes the PY32's 16-bit wrap repeatedly while moving and homing
 # The module's 16-bit encoder counter wraps every 6.04 revolutions at 10856
 # counts per revolution. Each pair of moves below is one revolution, so 20
 # pairs pass three wraps. The firmware must keep its position across every wrap,
-# and homing afterwards must still complete. This scenario has no baseline and no
-# flap assertion. The run itself must pass, in CI / Native and in the soak. The exact counts
+# and homing afterwards must still complete. Its baseline pins every move's
+# error, so a position lost in a wrap shows as drift (CI / Native), and the run
+# must pass in the soak. The exact counts
 # through the wraps are checked by the module seam's unit tests
 # (shims/module/tests/test-seam.cpp); this scenario checks that the firmware keeps
 # moving and homing through them.

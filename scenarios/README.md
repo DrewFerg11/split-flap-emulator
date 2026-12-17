@@ -30,7 +30,7 @@ The QEMU controller runs continuously. `advance` waits for at least the
 requested virtual time after the step begins. Settling uses the simulated bus
 and motor state. Flap assertions sample the actual model position. The QEMU
 and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
-`hall_restore`, `motor_jam`, `motor_dead`, `motor_restore`, `power_loss` and
+`hall_noisy`, `hall_restore`, `motor_jam`, `motor_dead`, `motor_restore`, `power_loss` and
 `brownout` on a native module. Faults must be scheduled before their absolute
 virtual timestamp. A firmware reset preserves the physical state and active
 physical faults. A reset chip's pins float, so the motor coasts and the bus
@@ -66,5 +66,5 @@ checking run artifacts.
 | [Bus timeouts and recovery](bus-timeouts-and-recovery.yaml) | [Three modules](../hardware/three-modules.yaml) | A seeded drop triggers a retry, sustained noise causes timeouts, and the wall enumerates after noise is cleared. |
 | [Self-test](self-test.yaml) | [Self-test](../hardware/self-test.yaml) | The module self-test passes on a sound module, reports `counts run backwards` for a module whose encoder wires are swapped (`direction: -1`), and `no encoder counts` for a module whose motor dies before its test. |
 | [Power loss and recovery](power-loss-and-recovery.yaml) | [Three modules](../hardware/three-modules.yaml) | A 300 ms power loss on one module and a brownout on another each reset them. The controller places them again, re-pushes their saved settings, and the settings are still the ones saved before. |
-| [PY32 encoder wrap](py32-encoder-wrap.yaml) | [Three modules](../hardware/three-modules.yaml) | One module makes twenty revolutions of forward moves, which passes the PY32's 16-bit encoder counter through three or more wraps, then homes. It has no baseline. A position lost in a wrap would be a jump of 65,536 counts; the seam's unit tests check the counts exactly, and this scenario checks that the firmware keeps moving and homing through them. |
+| [PY32 encoder wrap](py32-encoder-wrap.yaml) | [Three modules](../hardware/three-modules.yaml) | One module makes twenty revolutions of forward moves, which passes the PY32's 16-bit encoder counter through three or more wraps, then homes. Its baseline pins every move's error, so a position lost in a wrap (a jump of 65,536 counts) is drift; the seam's unit tests check the counts exactly. |
 | [21-row move](table-21x3-move.yaml) | [21-row table](../hardware/table-21x3.yaml) | Every module is placed and reports completion of a broadcast flap move. |
