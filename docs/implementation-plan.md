@@ -2,6 +2,7 @@
 
 This plan breaks the emulator into phases. Each phase becomes a set of GitHub issues titled `P<phase>.<n>: ...`.
 Each issue is one pull request with a Conventional Commit title.
+For consolidated issues, the original step numbers below point to the surviving issue. Its PR covers all listed steps.
 
 ## Goal
 
@@ -59,7 +60,7 @@ Items marked **[firmware repo]** change the firmware repository and are reviewed
 - P1.1 **[firmware repo]** Module hardware seam header (GPIO, encoder, PWM, ADC, UID, time, bus), designed together
   with the PY32 port.
 - P1.2 **[firmware repo]** Document the controller library's hardware dependencies (the shim contract). Building it
-  against the shims is checked in P5.2.
+  against the shims is checked in P5.1.
 - P1.3 Firmware pin file, fetch script, local-checkout override. The fetched source is never patched.
 - P1.4 Build identity: `build-info.json` with firmware ref, dirty state, defines and shim digest.
 
@@ -83,35 +84,44 @@ Items marked **[firmware repo]** change the firmware repository and are reviewed
 
 - P4.1 RS-485 at 250 kbps 8N1: byte timing, half duplex, driver-enable gating, collisions.
 - P4.2 Receive buffers, overflow, noise, dropped and corrupted bytes.
-- P4.3 ENUM chain wiring across several rows, with a head pin per row.
-- P4.4 Tests: timing, collisions, and enumeration over many topologies using the real protocol header.
+- P4.3 ENUM chain wiring across several rows, with a head pin per row. Verify timing, collisions, and enumeration
+  across topologies using the pinned firmware protocol header ([#23](https://github.com/DrewFerg11/split-flap-emulator/issues/23)).
+- P4.4 Consolidated into P4.3.
 
 ### P5: Native mode
 
 - P5.1 Controller shims: Arduino core, `Serial`, `HardwareSerial`, `Preferences` (file-backed), time, random.
-- P5.2 Controller native build and shim unit tests.
+  Include shim unit tests and a native firmware build and console boot check
+  ([#25](https://github.com/DrewFerg11/split-flap-emulator/issues/25)).
+- P5.2 Consolidated into P5.1.
 - P5.3 Module native build on the hardware seam, with per-module time (needs P1.1).
-- P5.4 Native runner: spawn the world, controller and N modules; clean teardown.
+- P5.4 Native runner: validate hardware YAML, convert it to the core's versioned JSON, spawn the world,
+  controller and N modules, and verify enumeration and clean teardown
+  ([#28](https://github.com/DrewFerg11/split-flap-emulator/issues/28)).
 - P5.5 Run the firmware repository's own unit tests at the pinned ref in CI.
 
 ### P6: Runner and scenarios (Python)
 
-- P6.1 Hardware YAML schema and validation.
-- P6.2 Scenario schema and executor driving the controller console, with a defined "settled" condition and an
+- P6.1 Consolidated into P5.4.
+- P6.2 Scenario schema and executor using P5.4, driving the controller console with a defined "settled" condition and an
   acceptance band on flap alignment.
-- P6.3 State and timeline JSON, report, exit codes.
-- P6.4 `sfemu` CLI: `run`, speed control, provenance.
+- P6.3 `sfemu` CLI with `run`, `validate`, `list`, and speed control, plus state and timeline JSON, reports,
+  provenance, and exit codes ([#32](https://github.com/DrewFerg11/split-flap-emulator/issues/32)).
+- P6.4 Consolidated into P6.3. Packaging and the user guide depend on P6.3.
 - P6.5 Core scenarios: enumerate N modules, home, flap to X, calibrate, a 21-row table re-sort, module reset and
-  settings re-push, self-test.
-- P6.6 Regression baselines.
+  settings re-push, self-test, and stall handling. Include behavioral regression baselines and CI drift checks
+  ([#34](https://github.com/DrewFerg11/split-flap-emulator/issues/34)).
+- P6.6 Consolidated into P6.5.
 
 ### P7: Fault injection
 
-- P7.1 Sensors: hall stuck or noisy, encoder channel dead or swapped.
-- P7.2 Motor: dead, slipping, stalled, jammed.
+- P7.1 Module-local faults: hall stuck or noisy, encoder channel dead or swapped, and motor dead, slipping,
+  stalled, or jammed. Cover activation and firmware outcomes in native scenarios
+  ([#36](https://github.com/DrewFerg11/split-flap-emulator/issues/36)).
+- P7.2 Consolidated into P7.1.
 - P7.3 Bus: drops, corruption, collision storms.
 - P7.4 Power loss, brownout, controller reset mid-move.
-- P7.5 Fault scenarios, including the 16-bit encoder-counter wrap on the PY32 module.
+- P7.5 Consolidated into P10.2.
 
 ### P8: QEMU mode
 
@@ -130,7 +140,10 @@ Items marked **[firmware repo]** change the firmware repository and are reviewed
 ### P10: Release gate and hardening
 
 - P10.1 Release gate: released firmware binaries run in QEMU mode.
-- P10.2 Nightly soak and fault matrix.
+- P10.2 Complete the fault scenarios after P7.1, P7.3 and P7.4, including repeated 16-bit PY32 encoder wraps.
+  Run deterministic cases in native CI and use the same scenarios in the nightly soak and fault matrix.
+  The nightly work also depends on the baselines in P6.5
+  ([#50](https://github.com/DrewFerg11/split-flap-emulator/issues/50)).
 - P10.3 Reusable workflow so the firmware repository can run the emulator on its pull requests.
 - P10.4 Performance and stability baselines.
 
