@@ -39,6 +39,7 @@ SOAK = (
     ("bus-timeouts-and-recovery", "three-modules"),
     ("py32-encoder-wrap", "three-modules"),
     ("power-loss-and-recovery", "three-modules"),
+    ("self-test", "self-test"),
 )
 
 

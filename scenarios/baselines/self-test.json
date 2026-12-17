@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "The module self-test passes, and fails for swapped encoder wires and a dead motor",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.1430973249998715
+    },
+    {
+      "action": "inject_fault",
+      "step_seconds": 0.0001153790003627364
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.2333000086073298e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.1795197050000752
+    },
+    {
+      "action": "send",
+      "step_seconds": 1.115100030801841e-05
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.17882414499990773
+    },
+    {
+      "action": "advance",
+      "step_seconds": 0.8030003179997038
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.72400017012842e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.17494795899983728
+    }
+  ],
+  "moves": [],
+  "tolerances": {
+    "error_counts": 0,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

@@ -39,7 +39,7 @@ again without paying for the build and the run.
 | --- | --- | --- |
 | `three-modules` | 10 counts | Three homes and three flap moves, with their signed errors and learned leads. |
 | `stall-and-recover` | 10 counts | The step sequence and its one move, the rest move a home ends on. |
-| `mixed-wall-enumeration`, `calibrate-module`, `bus-timeouts-and-recovery` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
+| `mixed-wall-enumeration`, `calibrate-module`, `bus-timeouts-and-recovery`, `self-test` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
 | `table-21x3-move` (slow) | 10 counts | The 126 move completions of the 63-module table. |
 
 Native runs reproduce exactly. With the geared drive model

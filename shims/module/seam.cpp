@@ -116,7 +116,7 @@ void apply_pwm() {
     sfemu_module_set_drive(&g_module, (double)(top - c2) / (double)top);
   } else if (c2 >= top) {
     g_stats.reverse_writes++;
-    sfemu_motor_brake(&g_module.motor);
+    sfemu_module_set_drive(&g_module, -(double)(top - c1) / (double)top);
   } else {
     sfemu_motor_coast(&g_module.motor);
   }

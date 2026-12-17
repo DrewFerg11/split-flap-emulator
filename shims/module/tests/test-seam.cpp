@@ -307,12 +307,13 @@ static void test_pwm_maps_to_coast_brake_drive_and_the_unmodelled_reverse(void) 
   hw::pwmWrite(1, 0);
   TEST_CHECK(module.motor.mode == SFEMU_MOTOR_COAST);
 
-  /* Reverse polarity cannot turn the one-way model: it brakes, and the
+  /* Reverse polarity drives the other way at the same duty mapping, and the
    * occurrence is counted. */
   TEST_CHECK(sfemu_seam::stats().reverse_writes == 0);
   hw::pwmWrite(2, top);
-  hw::pwmWrite(1, top / 2);
-  TEST_CHECK(module.motor.mode == SFEMU_MOTOR_BRAKE);
+  hw::pwmWrite(1, top / 4);
+  TEST_CHECK(module.motor.mode == SFEMU_MOTOR_DRIVE);
+  TEST_CHECK(fabs(module.motor.drive_duty + 0.75) < 1e-9);
   TEST_CHECK(sfemu_seam::stats().reverse_writes >= 1);
 
   /* A compare above the period is the period. */

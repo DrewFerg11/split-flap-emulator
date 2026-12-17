@@ -41,15 +41,14 @@
  *     both compares 0                       coast (winding disconnected)
  *     both at the period                    brake (winding shorted)
  *     channel 1 at the period, channel 2 c  drive, duty (period - c) / period
- *     channel 2 at the period, channel 1 c  reverse drive: not modelled, see
- *                                           Stats::reverse_writes; braked
+ *     channel 2 at the period, channel 1 c  reverse drive, duty -(period - c) / period
+ *                                           (counted in Stats::reverse_writes)
  *     anything else                         coast (the firmware never does it)
  *
- * Channel 1 held high is the direction in which the model turns and in which
- * the raw encoder count rises for a module with direction +1. The motor
- * model has one direction of rotation (flaps fall one way), so the reverse
- * polarity cannot move the drum; the seam brakes instead and counts the
- * occurrence.
+ * Channel 1 held high is the forward direction, in which the raw encoder
+ * count rises for a module with direction +1. The firmware drives in reverse
+ * only briefly (the self-test's reverse pulse, a manual C_DRIVE with a
+ * negative duty).
  */
 
 #ifndef SFEMU_MODULE_SEAM_H

@@ -173,8 +173,11 @@ void sfemu_module_apply_settings(sfemu_module *module, const sfemu_module_settin
 }
 
 void sfemu_module_set_drive(sfemu_module *module, double duty) {
-  if (duty > module->settings.duty_limit) {
-    duty = module->settings.duty_limit;
+  const double limit = module->settings.duty_limit;
+  if (duty > limit) {
+    duty = limit;
+  } else if (duty < -limit) {
+    duty = -limit;
   }
   sfemu_motor_set_drive(&module->motor, duty);
 }

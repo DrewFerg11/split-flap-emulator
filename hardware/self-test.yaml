@@ -1,0 +1,14 @@
+schema: 1
+seed: 1
+defaults:
+  size: 33mm
+  counts_per_revolution: 10856
+  hall_offset_degrees: -2
+  backlash_degrees: 0.5
+rows:
+  - modules:
+      - uid: 0102030405060708090a0b0c
+      # The encoder's A and B wires swapped: the counts run backwards.
+      - uid: 1112131415161718191a1b1c
+        direction: -1
+      - uid: 2122232425262728292a2b2c

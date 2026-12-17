@@ -64,12 +64,11 @@ the same module. The hub registers this argv; a RESET re-execs it unchanged.
 | 0 | 0 | coast |
 | period | period | brake |
 | period | c | drive at duty (period - c) / period (the direction the encoder rises) |
-| c | period | reverse drive: **not modelled** (the motor model turns one way); braked and counted |
+| c | period | reverse drive at duty (period - c) / period |
 | other | other | coast |
 
-The motor model has a single direction of rotation, so the firmware's reverse
-drive (the self-test's second half, manual `C_DRIVE` with a negative duty)
-cannot move the drum yet.
+The firmware drives in reverse only briefly: the self-test's reverse pulse,
+and a manual `C_DRIVE` with a negative duty.
 
 ### Building against a firmware tree
 

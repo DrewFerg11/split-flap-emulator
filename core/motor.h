@@ -92,8 +92,8 @@ int sfemu_motor_params_valid(const sfemu_motor_params *params);
  * its state stays zero) rather than carrying a bad number into the physics. */
 int sfemu_motor_init(sfemu_motor *motor, const sfemu_motor_params *params);
 
-/* Set slow-decay PWM drive with a duty in [0, 1] (values clamp; a negative or
- * non-finite duty is treated as zero). */
+/* Set slow-decay PWM drive with a duty in [-1, 1]: positive turns the shaft
+ * forward, negative in reverse (values clamp; a NaN duty is treated as zero). */
 void sfemu_motor_set_drive(sfemu_motor *motor, double duty);
 
 /* Short the winding (dynamic brake). */

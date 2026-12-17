@@ -56,7 +56,10 @@ static uint16_t counts_for(const sfemu_current_sense *sense, double amps, double
 uint16_t sfemu_current_sense_update(sfemu_current_sense *sense, const sfemu_motor *motor,
                                     bool ramped_start, vclock_time_t dt_ns) {
   const sfemu_current_params *p = &sense->params;
-  const bool driven = motor->mode == SFEMU_MOTOR_DRIVE && motor->drive_duty > 0.0;
+  /* The sense resistor sits in the driver's return, so it reads the motor
+   * current's size in either direction. */
+  const double duty = fabs(motor->drive_duty);
+  const bool driven = motor->mode == SFEMU_MOTOR_DRIVE && duty > 0.0;
 
   if (!driven) {
     /* Coast or brake: the current recirculates inside the driver and the
@@ -82,12 +85,12 @@ uint16_t sfemu_current_sense_update(sfemu_current_sense *sense, const sfemu_moto
     if (sense->fresh_start_ns == 0 && !sense->was_moving) {
       sense->fresh_start_ns = p->start_inrush_ns;
       const double entry = ramped_start ? p->ramped_move_peak_amps : p->unramped_start_amps;
-      sense->raw_counts = counts_for(sense, entry, motor->drive_duty);
+      sense->raw_counts = counts_for(sense, entry, duty);
     } else {
       if (sense->fresh_start_ns > 0) {
         sense->fresh_start_ns -= dt_ns;
       }
-      sense->raw_counts = counts_for(sense, p->full_duty_move_amps, motor->drive_duty);
+      sense->raw_counts = counts_for(sense, p->full_duty_move_amps, duty);
     }
     sense->was_moving = true;
     return sense->raw_counts;
