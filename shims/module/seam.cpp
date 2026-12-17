@@ -168,10 +168,25 @@ void physics_step(int64_t base, int64_t dt) {
     return;
   }
   if (g_hall_fault == SFEMU_FAULT_HALL_NOISY) {
-    /* One interrupt for each period boundary the step crosses. */
-    for (int64_t edges = (base + dt) / HALL_NOISE_PERIOD_NS - base / HALL_NOISE_PERIOD_NS;
-         edges > 0 && g_hall_isr != nullptr; edges--)
+    if (g_hall_isr == nullptr)
+      return;
+    /* The chatter falls at every period boundary inside the step: replay the
+     * step to each one and run the interrupt there, at its own time, as the
+     * magnet edge below does. */
+    g_module = before;
+    int64_t stepped = 0;
+    for (int64_t edge = (base / HALL_NOISE_PERIOD_NS + 1) * HALL_NOISE_PERIOD_NS; edge <= base + dt;
+         edge += HALL_NOISE_PERIOD_NS) {
+      if (edge - base > stepped) {
+        sfemu_module_step(&g_module, edge - base - stepped);
+        stepped = edge - base;
+      }
+      if (edge > g_now)
+        g_now = edge;
       hall_falling();
+    }
+    if (dt > stepped)
+      sfemu_module_step(&g_module, dt - stepped);
     return;
   }
   if (g_hall_fault != SFEMU_FAULT_HALL_RESTORE || hall_was_low ||

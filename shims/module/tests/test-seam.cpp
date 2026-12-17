@@ -468,7 +468,8 @@ static void test_hall_interrupt_is_exact_whatever_the_step(void) {
  * stands still throughout, so every interrupt here is the noise. */
 static void test_a_noisy_hall_raises_an_interrupt_every_period(void) {
   FakeLink link;
-  boot(link);
+  /* A 3 ms physics step, so the 10 ms period boundaries fall inside steps. */
+  boot(link, 3 * MS);
   hw::encInit();
   g_isr_count = 0;
   hw::hallInit(hall_isr);
@@ -477,6 +478,11 @@ static void test_a_noisy_hall_raises_an_interrupt_every_period(void) {
   hw::delayMicroseconds(1000 * 1000);
   if (!TEST_CHECK(g_isr_count >= 98 && g_isr_count <= 101)) {
     TEST_MSG("interrupts in a second of noise: %d", g_isr_count);
+  }
+  /* Each interrupt runs at its own instant, a period boundary, not at the end
+   * of the physics step that crossed it. */
+  if (!TEST_CHECK(g_isr_at % 10000000 == 0)) {
+    TEST_MSG("last noise interrupt at %lld ns", (long long)g_isr_at);
   }
   const sfemu_record restore = {SFEMU_INPUT_MODULE_FAULT, SFEMU_FAULT_HALL_RESTORE, 0};
   sfemu_seam::push_input(sfemu_seam::now_ns(), restore);
