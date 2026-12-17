@@ -5,5 +5,7 @@
   {"scenario": "stall-and-recover", "hardware": "three-modules", "slow": false},
   {"scenario": "bus-timeouts-and-recovery", "hardware": "three-modules", "slow": false},
   {"scenario": "self-test", "hardware": "self-test", "slow": false},
+  {"scenario": "power-loss-and-recovery", "hardware": "three-modules", "slow": false},
+  {"scenario": "py32-encoder-wrap", "hardware": "three-modules", "slow": false},
   {"scenario": "table-21x3-move", "hardware": "table-21x3", "slow": true}
 ]

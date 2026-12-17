@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "identity": {
+    "scenario": "A power loss and a brownout, and the controller places the modules again",
+    "mode": "native",
+    "speed": "max",
+    "seed": 1
+  },
+  "steps": [
+    {
+      "action": "wait_for",
+      "step_seconds": 0.13041708800028573
+    },
+    {
+      "action": "inject_fault",
+      "step_seconds": 9.16640001378255e-05
+    },
+    {
+      "action": "inject_fault",
+      "step_seconds": 9.78660000328091e-05
+    },
+    {
+      "action": "send",
+      "step_seconds": 8.426000022154767e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.01976247099992179
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.791000148747116e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.019137874000080046
+    },
+    {
+      "action": "advance",
+      "step_seconds": 0.7762985680001293
+    },
+    {
+      "action": "send",
+      "step_seconds": 7.865000043238979e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.23363903799963737
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 5.219999366090633e-06
+    },
+    {
+      "action": "assert_console",
+      "step_seconds": 3.8070002119638957e-06
+    },
+    {
+      "action": "send",
+      "step_seconds": 5.700000656361226e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.011735416999727022
+    },
+    {
+      "action": "send",
+      "step_seconds": 3.997999556304421e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.010970417999487836
+    },
+    {
+      "action": "send",
+      "step_seconds": 4.278000233171042e-06
+    },
+    {
+      "action": "wait_for",
+      "step_seconds": 0.8067331830006879
+    },
+    {
+      "action": "wait_settled",
+      "step_seconds": 0.0024962039997262764
+    }
+  ],
+  "moves": [
+    {
+      "module": 2,
+      "flap": 0,
+      "error_counts": -3,
+      "lead_counts": 6
+    }
+  ],
+  "calibrations": [],
+  "tolerances": {
+    "error_counts": 10,
+    "lead_counts": 0,
+    "step_seconds": null
+  }
+}

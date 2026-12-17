@@ -43,6 +43,8 @@ again without paying for the build and the run.
 | `stall-and-recover` | 10 counts | The step sequence and its one move, the rest move a home ends on. |
 | `calibrate-module` | 0 | The step sequence and the calibration: 10856 counts per revolution measured, and the flap offset saved. |
 | `mixed-wall-enumeration`, `bus-timeouts-and-recovery`, `self-test` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
+| `power-loss-and-recovery` | 10 counts | The step sequence and the home after the faults, which runs on settings the controller re-pushed. |
+| `py32-encoder-wrap` | 10 counts | The 42 moves through three wraps of the PY32's 16-bit encoder counter, each within a few counts of its target. |
 | `table-21x3-move` (slow) | 10 counts | The 126 move completions of the 63-module table. |
 
 Native runs reproduce exactly. With the geared drive model
