@@ -463,6 +463,35 @@ static void test_hall_interrupt_is_exact_whatever_the_step(void) {
   }
 }
 
+/* A noisy hall sensor chatters whatever the drum does: about 100 falling
+ * edges a second, each one an interrupt, until the fault is cleared. The drum
+ * stands still throughout, so every interrupt here is the noise. */
+static void test_a_noisy_hall_raises_an_interrupt_every_period(void) {
+  FakeLink link;
+  /* A 3 ms physics step, so the 10 ms period boundaries fall inside steps. */
+  boot(link, 3 * MS);
+  hw::encInit();
+  g_isr_count = 0;
+  hw::hallInit(hall_isr);
+  const sfemu_record noisy = {SFEMU_INPUT_MODULE_FAULT, SFEMU_FAULT_HALL_NOISY, 0};
+  sfemu_seam::push_input(10 * MS, noisy);
+  hw::delayMicroseconds(1000 * 1000);
+  if (!TEST_CHECK(g_isr_count >= 98 && g_isr_count <= 101)) {
+    TEST_MSG("interrupts in a second of noise: %d", g_isr_count);
+  }
+  /* Each interrupt runs at its own instant, a period boundary, not at the end
+   * of the physics step that crossed it. */
+  if (!TEST_CHECK(g_isr_at % 10000000 == 0)) {
+    TEST_MSG("last noise interrupt at %lld ns", (long long)g_isr_at);
+  }
+  const sfemu_record restore = {SFEMU_INPUT_MODULE_FAULT, SFEMU_FAULT_HALL_RESTORE, 0};
+  sfemu_seam::push_input(sfemu_seam::now_ns(), restore);
+  hw::delayMicroseconds(1000);
+  const int settled = g_isr_count;
+  hw::delayMicroseconds(200 * 1000);
+  TEST_CHECK(g_isr_count == settled);
+}
+
 static void test_identity(void) {
   FakeLink link;
   boot(link);
@@ -696,6 +725,8 @@ TEST_LIST = {
     {"a late encoder read aliases like the chip", test_encoder_read_too_late_aliases_like_the_chip},
     {"brake stops sooner than coast", test_brake_stops_the_drum_sooner_than_coast},
     {"hall interrupt is exact whatever the step", test_hall_interrupt_is_exact_whatever_the_step},
+    {"a noisy hall raises an interrupt every period",
+     test_a_noisy_hall_raises_an_interrupt_every_period},
     {"identity", test_identity},
     {"firmware calls never change the true values",
      test_firmware_calls_never_change_the_true_values},

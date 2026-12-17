@@ -103,6 +103,7 @@ typedef enum {
   SFEMU_FAULT_MOTOR_JAM,
   SFEMU_FAULT_MOTOR_RESTORE,
   SFEMU_FAULT_MOTOR_DEAD,
+  SFEMU_FAULT_HALL_NOISY,
 } sfemu_module_fault;
 
 typedef enum {
