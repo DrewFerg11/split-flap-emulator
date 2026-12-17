@@ -30,7 +30,7 @@ The QEMU controller runs continuously. `advance` waits for at least the
 requested virtual time after the step begins. Settling uses the simulated bus
 and motor state. Flap assertions sample the actual model position. The QEMU
 and native backends can schedule `reset`, `hall_stuck_high`, `hall_stuck_low`,
-`hall_restore`, `motor_jam`, `motor_dead`, `motor_restore`, `power_loss` and
+`hall_noisy`, `hall_restore`, `motor_jam`, `motor_dead`, `motor_restore`, `power_loss` and
 `brownout` on a native module. Faults must be scheduled before their absolute
 virtual timestamp. A firmware reset preserves the physical state and active
 physical faults. A reset chip's pins float, so the motor coasts and the bus

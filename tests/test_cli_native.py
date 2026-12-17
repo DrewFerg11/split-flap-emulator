@@ -149,6 +149,7 @@ def test_reset_restores_saved_setting(tmp_path):
     [
         ("hall_stuck_high", "hall_restore", "NO HALL EDGE"),
         ("hall_stuck_low", "hall_restore", "NO HALL EDGE"),
+        ("hall_noisy", "hall_restore", "HALL NOISY"),
         ("motor_jam", "motor_restore", "OVERCURRENT"),
         ("motor_dead", "motor_restore", "STALL"),
     ],
@@ -177,7 +178,11 @@ def test_scheduled_sensor_or_motor_fault(tmp_path, kind, restore, verdict):
                 "Apply the fault and read the verdict",
                 (
                     inject(kind),
-                    Step("advance", 1_100),
+                    # The fault is due a second from now. The firmware's noise
+                    # guard counts hall edges over whole seconds, so a chattering
+                    # sensor is only known to be noisy after a full second of it,
+                    # up to two seconds after it starts: home after that.
+                    Step("advance", 3_100),
                     Step("send", "1 home"),
                     Step("wait_for", f"[1] stopped: {verdict}"),
                 ),
