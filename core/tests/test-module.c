@@ -17,7 +17,7 @@ static int motor_params_equal(const sfemu_motor_params *a, const sfemu_motor_par
          a->drum_inertia_kgm2 == b->drum_inertia_kgm2 &&
          a->static_friction_nm == b->static_friction_nm &&
          a->kinetic_friction_nm == b->kinetic_friction_nm &&
-         a->viscous_nm_s_rad == b->viscous_nm_s_rad;
+         a->viscous_nm_s_rad == b->viscous_nm_s_rad && a->gear_ratio == b->gear_ratio;
 }
 
 static int drum_params_equal(const sfemu_drum_params *a, const sfemu_drum_params *b) {

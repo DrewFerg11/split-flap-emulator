@@ -7,10 +7,10 @@
 
 #include <math.h>
 
-/* One millisecond of virtual time per step; the mechanical time constant
- * (J*R/ke^2 ~ 2.6 s with zero friction) dwarfs it, so the integration error
- * stays below a percent at any step the tests use. */
-#define DT_NS 1000000LL
+/* Ten microseconds of virtual time per step, the module process's physics
+ * step; the mechanical time constant (J*R/ke^2 ~ 3.3 ms with zero friction)
+ * is over 300 of them, so the integration error stays below a percent. */
+#define DT_NS 10000LL
 
 static void step_for(sfemu_motor *motor, long steps) {
   for (long i = 0; i < steps; i++) {
@@ -36,7 +36,7 @@ static void test_stall_current_and_rest_with_stiction(void) {
   sfemu_motor_step(&motor, DT_NS);
   /* Locked-rotor current is terminal voltage over winding resistance. */
   TEST_CHECK(fabs(sfemu_motor_current_amps(&motor) - (0.05 * 12.0 / 6.0)) < 0.01);
-  /* A 5 % duty applies 1.1 mNm, below the 2.5 mNm break-away torque (and
+  /* A 5 % duty applies 0.36 mNm, below the 0.82 mNm break-away torque (and
    * below even the weakest friction a module's +-10 % draw leaves). */
   step_for(&motor, 2000);
   TEST_CHECK(sfemu_motor_speed_rad_s(&motor) == 0.0);
@@ -86,7 +86,7 @@ static void test_breakaway_threshold_is_static_friction_over_torque_per_duty(voi
 
 /* Running friction never exceeds break-away friction, and a running shaft
  * needs less than a stopped one to be driven: the default is consistent with
- * the bench running torque of about ke * 89 mA = 1 mNm (core/current.h). */
+ * the bench running torque of about ke * 89 mA = 0.32 mNm (core/current.h). */
 static void test_default_friction_ordering_and_running_torque(void) {
   sfemu_motor_params params;
   sfemu_motor_params_default(&params);
@@ -107,9 +107,13 @@ static void test_no_load_speed_matches_analytic(void) {
   sfemu_motor_set_drive(&motor, 1.0);
   /* Mechanical time constant J*R/ke^2 with zero friction; speed climbs as
    * omega_inf * (1 - exp(-t/tau)). */
-  const double tau = (params.rotor_inertia_kgm2 + params.drum_inertia_kgm2) * params.winding_ohms /
-                     (params.back_emf_vs_rad * params.back_emf_vs_rad);
-  const double seconds = 0.5;
+  const double inertia = params.rotor_inertia_kgm2 +
+                         params.drum_inertia_kgm2 / (params.gear_ratio * params.gear_ratio);
+  const double tau =
+      inertia * params.winding_ohms / (params.back_emf_vs_rad * params.back_emf_vs_rad);
+  /* Two time constants in: well short of the final speed, so the shape of
+   * the rise is what is checked. */
+  const double seconds = 2.0 * tau;
   const double expected =
       params.supply_volts / params.back_emf_vs_rad * (1.0 - exp(-seconds / tau));
   step_for(&motor, (long)(seconds / (DT_NS * 1e-9)));
@@ -156,9 +160,11 @@ static void test_brake_shorts_and_decays_analytically(void) {
   TEST_CHECK(fabs(sfemu_motor_current_amps(&motor) - expected_current) <
              0.01 * fabs(expected_current));
 
-  const double tau = (params.rotor_inertia_kgm2 + params.drum_inertia_kgm2) * params.winding_ohms /
-                     (params.back_emf_vs_rad * params.back_emf_vs_rad);
-  const double after = 0.25;
+  const double inertia = params.rotor_inertia_kgm2 +
+                         params.drum_inertia_kgm2 / (params.gear_ratio * params.gear_ratio);
+  const double tau =
+      inertia * params.winding_ohms / (params.back_emf_vs_rad * params.back_emf_vs_rad);
+  const double after = 2.0 * tau;
   const long steps = (long)(after / (DT_NS * 1e-9));
   /* Run up first, then brake for 'after' seconds. */
   sfemu_motor_init(&motor, &params);
@@ -228,10 +234,10 @@ static void test_large_step_brake_and_coast_clamp_to_rest(void) {
       step_for(&motor, 400000);
       TEST_CHECK(sfemu_motor_speed_rad_s(&motor) > 100.0);
 
-      /* A brake at saturated speed decelerates at about 440 rad/s^2 with bench
-       * friction, so a step of a few seconds crosses zero; without friction
-       * it takes a step longer than the 2.6 s mechanical time constant. Both
-       * use five seconds. Friction alone, coasting, needs far longer still. */
+      /* A brake at saturated speed stops the shaft within milliseconds, so a
+       * single step of five seconds, far longer than the 3.3 ms mechanical
+       * time constant, must land on zero rather than jump through it, with
+       * or without friction. Friction alone, coasting, gets a longer step. */
       vclock_time_t big_step = 5000000000LL;
       if (coast) {
         sfemu_motor_coast(&motor);

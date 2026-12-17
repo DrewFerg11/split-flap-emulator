@@ -62,6 +62,32 @@ overtakes static friction. A spread of zero gives exactly the nominal value,
 and the draw is still taken, so a later change to one spread never reshuffles
 the others. The spreads are validated: relative spreads lie in [0, 0.5).
 
+## The drive: gearmotor, speed and stopping
+
+The bench module drives its drum straight off an N20 gearmotor, the "78 RPM"
+version. Its encoder sits on the motor shaft and gives 28 counts per motor
+turn, and the firmware measures 10856 counts per drum turn, so the gearbox is
+10856 / 28 = 387.7 : 1. The motor model (`core/motor.h`) keeps its state on the
+motor shaft and turns the drum through that ratio (`gear_ratio`): the drum
+turns at the shaft speed over the ratio, and the drum's inertia reaches the
+shaft divided by the ratio squared, so behind the gearbox it is negligible
+and the rotor dominates. Every torque (drive, brake, friction) is at the motor
+shaft, which is where the measured currents put it.
+
+The numbers come from the bench:
+
+| Parameter | Value | Reasoning |
+| --- | --- | --- |
+| Gear ratio | 387.7 | 10856 counts per drum turn over the encoder's 28 per motor turn. |
+| Back-EMF constant `ke` | 3.622 mV*s/rad | The motor runs the drum at 78 rpm at full duty (3167 rad/s at the shaft) drawing 89 mA (`core/current.h`): 12 V - 6 ohm * 0.089 A = `ke` * 3167 rad/s. |
+| Winding resistance | 6 ohm | Unchanged. |
+| Rotor inertia | 7e-9 kg*m^2 | An N20 rotor. It sets how far a braked drum runs on; see below. Not measured. |
+| Drum inertia | 5e-5 kg*m^2 | Unchanged; behind the gearbox it adds 3.3e-10 kg*m^2 at the shaft (5e-5 / 387.7^2), under 5 % of the rotor. |
+
+The step uses the exact solution of the shaft's motion while it turns one way
+(`sfemu_motor_step`), so it stays accurate and stable at any physics step,
+even far beyond the mechanical time constant of about 3.3 ms.
+
 ## Motor friction and the start-up threshold
 
 A drive starts the shaft only when the torque it applies exceeds the static
@@ -70,10 +96,10 @@ The defaults in `sfemu_motor_params_default` are chosen from what the bench
 shows, and the reasoning is kept here so a later measurement can replace it.
 
 **What a duty applies.** The torque at duty `d` from rest is
-`ke * d * V / R`: with `ke` = 0.011 V*s/rad, 12 V and 6 ohm that is 22 mNm per
-unit duty, so 20 % applies 4.4 mNm and 25 % applies 5.5 mNm. The worst module
-the default spread produces (winding +5 %, back-EMF -5 %) applies 0.905 of
-that, 3.98 mNm at 20 %.
+`ke * d * V / R`: with `ke` = 3.622 mV*s/rad, 12 V and 6 ohm that is 7.24 mNm
+per unit duty, so 20 % applies 1.45 mNm and 25 % applies 1.81 mNm. The worst
+module the default spread produces (winding +5 %, back-EMF -5 %) applies 0.905
+of that, 1.31 mNm at 20 %.
 
 **What the firmware needs.** The module firmware drives slow decay (drive and
 brake PWM), starts every move and every homing at its `slow` duty (20 %) and
@@ -85,9 +111,9 @@ the variation can make.
 
 | Parameter | Value | Reasoning |
 | --- | --- | --- |
-| Static friction | 2.5 mNm | Breaks away at 11.4 % duty for the nominal module, and between 9.3 % and 13.8 % across the ±10 % friction draw and the ±5 % winding and back-EMF spreads. In the worst corner 20 % applies 3.98 mNm against 2.75 mNm of friction, a margin of 1.45. A duty of 5 % or less never starts a module. |
-| Kinetic friction | 0.8 mNm | The current table (`core/current.h`) reads about 89 mA moving at full duty for the 33 mm module, which is `ke * 0.089 A` = 1.0 mNm of running torque. Viscous friction (2e-6 N*m*s/rad) takes about 0.2 mNm of it at the speeds a drum turns at, leaving 0.8 mNm. The 200 mm row (130 mA) implies 1.4 mNm; it shares the 33 mm numbers until the larger drum is calibrated. |
-| Viscous friction | 2e-6 N*m*s/rad | Unchanged. It matters only at high shaft speed (0.2 mNm at 100 rad/s). |
+| Static friction | 0.823 mNm | Breaks away at 11.4 % duty for the nominal module, and between 9.3 % and 13.8 % across the ±10 % friction draw and the ±5 % winding and back-EMF spreads. In the worst corner 20 % applies 1.31 mNm against 0.905 mNm of friction, a margin of 1.45. A duty of 5 % or less never starts a module. |
+| Kinetic friction | 0.258 mNm | At full duty the motor carries 89 mA for the 33 mm module (`core/current.h`), which is `ke * 0.089 A` = 0.322 mNm of running torque at the shaft. Viscous friction takes a fifth of it at the full-duty speed and kinetic friction the rest. The 200 mm row (130 mA) implies more; it shares the 33 mm numbers until the larger drum is calibrated. |
+| Viscous friction | 2.04e-8 N*m*s/rad | The fifth of the running torque at 3167 rad/s. |
 
 Kinetic friction stays at or below static friction; one friction draw scales
 both, so that holds for every realized module.
@@ -95,8 +121,7 @@ both, so that holds for every realized module.
 **What is not known.** The bench only shows that 20 % and 25 % start the drum.
 An earlier bench note, that a quarter duty did not start from rest and half
 duty did, predates the slow-decay drive (the module firmware's README says low
-duties start the motor now); it does not describe the current firmware, and
-calibrating to it put break-away at 8 mNm, above what 20 % can apply. No
+duties start the motor now); it does not describe the current firmware. No
 measurement says how low a duty still starts the real drum, so the value is
 the conservative end: low enough that the firmware's defaults start with
 margin, not tuned to a threshold nobody has measured. One bench reading would
@@ -104,20 +129,21 @@ pin it down: run each module from rest with the firmware's unramped `drive`
 mode in 1 % steps and record the lowest duty that turns the drum, with the
 supply voltage, for several modules. That gives the break-away torque and its
 spread directly. Reading the settled count rate at a few duties would fix the
-kinetic and viscous terms the same way.
+kinetic and viscous terms and `ke` the same way.
 
-**Known limit: stopping distance.** After a brake the model's drum runs on
-much farther than the bench drum does. The bench firmware's default brake lead
-is 8 counts and its learned lead is capped at 600; the model stops a drum that
-has been driven for one flap at 20 % about 150 to 850 counts past the brake
-point (0.7 to 4 flaps, depending on kinetic friction), and farther after a
-longer move. The brake torque the winding gives (`ke^2 * w / R`) is tiny at
-these speeds and the drum inertia (5.2e-5 kg*m^2) is large, so the stop is set
-by Coulomb friction alone. A bench drum is stopped by something the model does
-not have (a gear ratio that multiplies the back-EMF braking, or a much larger
-load). That is a separate part of the model from the break-away threshold and
-is not changed here; raising kinetic friction to hide it would contradict the
-measured running current.
+**Stopping.** A short-circuit brake stops the shaft within a few time
+constants: from the slow-duty speed (20 %, about 540 rad/s at the shaft) it
+runs on about 1.1 rad, 5 encoder counts, the same order as the firmware's
+default brake lead of 8. In the three-module scenario every home and flap move
+ends within 4 counts of its target, and the firmware's learned lead settles at
+6 to 8 counts. The rotor inertia sets that distance and was chosen to match
+it, not measured. A bench reading would pin it: the counts a drum runs on
+after the firmware brakes from the slow duty, before the learned lead adapts.
+
+Before the gearbox was modelled the motor's constants sat on the drum shaft,
+so the drum spun at over 100 revolutions a second and a braked drum coasted
+for seconds: every move ended more than a revolution past its target, with the
+learned lead stuck at its 600-count cap (#87, #130).
 
 ## True values and firmware settings
 

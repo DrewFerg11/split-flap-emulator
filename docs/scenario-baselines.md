@@ -37,21 +37,28 @@ again without paying for the build and the run.
 
 | Scenario | Error tolerance | What the baseline pins |
 | --- | --- | --- |
-| `three-modules` | 200 counts | Three homes and three flap moves, with their signed errors and learned leads. |
-| `stall-and-recover` | 0 | The step sequence and its one move, the rest move a home ends on (identical in 30 runs). |
+| `three-modules` | 10 counts, lead 2 | Three homes and three flap moves, with their signed errors and learned leads. |
+| `stall-and-recover` | 10 counts, lead 2 | The step sequence and its one move, the rest move a home ends on. |
 | `mixed-wall-enumeration`, `calibrate-module`, `bus-timeouts-and-recovery` | 0 | The step sequence only: these scenarios print no flap-move reports, so there are no move results to compare. |
-| `table-21x3-move` (slow) | 0 | The 126 move completions of the 63-module table. |
+| `table-21x3-move` (slow) | 10 counts, lead 2 | The 126 move completions of the 63-module table. |
 
-Native runs reproduce exactly except for one thing. In `three-modules`, the
-final error of a flap move after a home varies from run to run, because the
-instant a command reaches the controller depends on host timing and the drum is
-still rolling when it is read. Over 30 runs the spread was 0, 0, 0, 11, 58 and
-112 counts for the six moves (a flap is about 209 counts), the homes did not
-vary, and the learned lead stayed at its limit of 600. The 200-count tolerance
-is above that spread and far below the thousands of counts a real behavior
-change moves: raising counts per revolution by about 6 % shifted three moves by
-1,700 to 8,600 counts and was reported as drift. The other scenarios reproduced
-exactly in repeated runs, so their tolerance is 0.
+Native runs reproduce almost exactly. With the geared drive model
+([module model](module-model.md), "The drive") a braked drum stops within
+milliseconds, so the move results barely depend on when a command reaches the
+controller: over 10 runs each on one machine, every move error and learned lead
+in `three-modules` and `stall-and-recover` was identical, and two runs of the
+63-module table matched. Every move ends within 4 counts of its target (a flap
+is about 209 counts). On a CI runner one learned lead in `three-modules` came
+out 6 where the workstation gave 8: the lead the firmware learns follows each
+move's own overshoot, which shifts by a count or two with when a command lands.
+So the scenarios that report moves allow 10 counts of error and 2 of lead, a
+small margin above that spread and far below the hundreds of counts a real
+behaviour change moves; the others pin both exactly.
+
+Before the gearbox was modelled the drums coasted for seconds, every move
+ended more than a revolution past its target and the learned lead sat at its
+600-count cap, so `three-modules` needed a 200-count tolerance for host
+timing. Those baselines were re-captured when the model changed (#130).
 
 ## Update a baseline
 

@@ -1,5 +1,11 @@
 /* DC gear motor with an H-bridge in slow-decay PWM (plan P3.1).
  *
+ * The state is the motor shaft's. A gearbox of ratio gear_ratio (motor turns
+ * per output turn) drives the drum: the drum turns at the shaft speed over the
+ * ratio, and its inertia reaches the shaft divided by the ratio squared. Every
+ * torque here (drive, brake, friction) is at the motor shaft, which is where
+ * the measured currents put it (torque = back-EMF constant times current).
+ *
  * The model uses the average-voltage approximation the 20 kHz PWM admits:
  * a drive at duty d applies an average terminal voltage of d times the
  * supply for the whole PWM period, and brake means the winding is shorted
@@ -45,9 +51,12 @@ typedef struct sfemu_motor_params {
   double winding_ohms;
   /* Back-EMF constant, in V*s per radian (equal to the torque constant). */
   double back_emf_vs_rad;
-  /* Rotor and drum inertia, in kg*m^2 (summed by the integrator). */
+  /* Rotor inertia at the motor shaft and drum inertia at the output shaft, in
+   * kg*m^2. The integrator sees rotor + drum / gear_ratio^2. */
   double rotor_inertia_kgm2;
   double drum_inertia_kgm2;
+  /* Motor shaft turns per output (drum) turn; at least 1. */
+  double gear_ratio;
   /* Break-away (static) and running (kinetic) friction torque, in N*m. */
   double static_friction_nm;
   double kinetic_friction_nm;
@@ -74,8 +83,8 @@ typedef struct sfemu_motor {
 void sfemu_motor_params_default(sfemu_motor_params *params);
 
 /* Whether a parameter set is usable: every number finite, a supply and
- * friction terms that are not negative, a positive winding resistance and a
- * positive total inertia. */
+ * friction terms that are not negative, a positive winding resistance, a
+ * positive total inertia and a gear ratio of at least 1. */
 int sfemu_motor_params_valid(const sfemu_motor_params *params);
 
 /* Start a motor at rest, coasting. Returns 0, or -1 when the parameters fail
@@ -99,6 +108,9 @@ void sfemu_motor_step(sfemu_motor *motor, vclock_time_t dt_ns);
 double sfemu_motor_speed_rad_s(const sfemu_motor *motor);
 double sfemu_motor_current_amps(const sfemu_motor *motor);
 double sfemu_motor_angle_rad(const sfemu_motor *motor);
+
+/* The output shaft (drum side of the gearbox): the shaft angle over the ratio. */
+double sfemu_motor_output_angle_rad(const sfemu_motor *motor);
 
 /* The terminal voltage the average-voltage model applies right now:
  * duty times supply when driving, zero when braking or coasting. */

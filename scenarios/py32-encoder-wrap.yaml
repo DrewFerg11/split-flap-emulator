@@ -4,9 +4,7 @@ name: Encoder passes the PY32's 16-bit wrap repeatedly while moving and homing
 # counts per revolution. Each pair of moves below is one revolution, so 20
 # pairs pass three wraps. The firmware must keep its position across every wrap,
 # and homing afterwards must still complete. This scenario has no baseline and no
-# flap assertion: the modules do not land on flaps within a fraction of a flap at
-# this model fidelity, so either would only measure braking accuracy and noise.
-# The run itself must pass, in CI / Native and in the soak. The exact counts
+# flap assertion. The run itself must pass, in CI / Native and in the soak. The exact counts
 # through the wraps are checked by the module seam's unit tests
 # (shims/module/tests/test-seam.cpp); this scenario checks that the firmware keeps
 # moving and homing through them.

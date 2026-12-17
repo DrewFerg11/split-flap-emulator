@@ -188,7 +188,7 @@ void sfemu_module_step(sfemu_module *module, vclock_time_t dt_ns) {
     module->motor.speed_rad_s = 0.0;
   else
     sfemu_motor_step(&module->motor, dt_ns);
-  sfemu_drum_follow(&module->drum, sfemu_motor_angle_rad(&module->motor));
+  sfemu_drum_follow(&module->drum, sfemu_motor_output_angle_rad(&module->motor));
   sfemu_current_sense_update(&module->current, &module->motor, module->settings.ramp_starts, dt_ns);
   if (module->motor_disconnected) {
     module->motor.mode = mode;

@@ -20,8 +20,11 @@
 #define STEP_NS 10000
 /* Revolutions' worth of hall edges the driver collects. */
 #define EDGES 21
-#define MAX_STEPS 600000
-/* Stopping from full speed takes seconds, so that phase uses a coarser step. */
+/* Forty seconds: at the 0.8 duty the driver uses the drum makes about one
+ * revolution a second (the bench motor's 78 rpm at full duty), and a 0.8 slip
+ * stretches the 20 revolutions further. */
+#define MAX_STEPS 4000000
+/* The stopping phase uses a coarser step: it only has to watch the speed fall. */
 #define STOP_STEP_NS 200000
 
 static void make_module(sfemu_module *module, sfemu_size_class size, uint32_t seed, uint32_t index,
@@ -294,15 +297,16 @@ static void test_braking_and_coasting_never_add_speed(void) {
   }
 }
 
-/* Counts follow the shaft exactly: the encoder is a measuring instrument,
- * so over any span it equals the shaft rotation times counts per turn. */
+/* Counts follow the drum exactly: the encoder is a measuring instrument, so
+ * over any span it equals the output shaft's rotation (the motor shaft's over
+ * the gear ratio) times counts per drum turn. */
 static void test_encoder_count_tracks_the_shaft(void) {
   sfemu_module module;
   make_module(&module, SFEMU_SIZE_33MM, 5u, 0, 1);
   sfemu_module_set_drive(&module, 0.9);
   for (int step = 0; step < 20000; step++) {
     sfemu_module_step(&module, STEP_NS);
-    double expected = sfemu_motor_angle_rad(&module.motor) *
+    double expected = sfemu_motor_output_angle_rad(&module.motor) *
                       (double)module.truth.drum.counts_per_revolution / TWO_PI;
     if (fabs((double)sfemu_drum_encoder_count(&module.drum) - expected) > 0.5 + 1e-9) {
       TEST_CHECK(false);

@@ -9,72 +9,72 @@
   "steps": [
     {
       "action": "wait_for",
-      "step_seconds": 0.133736386999999
+      "step_seconds": 0.12981727800001863
     },
     {
       "action": "send",
-      "step_seconds": 1.4576999994631024e-05
+      "step_seconds": 1.0210000027655042e-05
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.02046131099999826
+      "step_seconds": 0.01968109499989623
     },
     {
       "action": "send",
-      "step_seconds": 7.454000005679973e-06
+      "step_seconds": 5.700999963664799e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.016649625999995976
+      "step_seconds": 0.01594857499981117
     },
     {
       "action": "send",
-      "step_seconds": 4.918999998437812e-06
+      "step_seconds": 4.208000063954387e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.09421458999999999
+      "step_seconds": 0.09469242999989547
     },
     {
       "action": "send",
-      "step_seconds": 6.362000000592616e-06
+      "step_seconds": 6.953999900360941e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.01659367500000286
+      "step_seconds": 0.015983443999857627
     },
     {
       "action": "send",
-      "step_seconds": 4.979999999932261e-06
+      "step_seconds": 4.228000079820049e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.016362261000004708
+      "step_seconds": 0.01596267899981285
     },
     {
       "action": "send",
-      "step_seconds": 5.5509999938863075e-06
+      "step_seconds": 4.377999857752002e-06
     },
     {
       "action": "wait_for",
-      "step_seconds": 0.15301736900000407
+      "step_seconds": 0.8576545160001388
     },
     {
       "action": "wait_settled",
-      "step_seconds": 0.21615869800000098
+      "step_seconds": 0.0024030580000271584
     }
   ],
   "moves": [
     {
       "module": 1,
       "flap": 0,
-      "error_counts": 13310,
-      "lead_counts": 600
+      "error_counts": -4,
+      "lead_counts": 6
     }
   ],
   "tolerances": {
-    "error_counts": 0,
-    "lead_counts": 0,
+    "error_counts": 10,
+    "lead_counts": 2,
     "step_seconds": null
   }
 }
