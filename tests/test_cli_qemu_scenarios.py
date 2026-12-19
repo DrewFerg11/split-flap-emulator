@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -38,10 +39,13 @@ CORE = [
 # Scenarios that run in QEMU mode alone, and why. The controller finds a
 # hot-plugged module from its console task, which only the real firmware image
 # runs: the cooperative loop native mode builds has no hot-plug check, so there
-# is no native run to compare with.
+# is no native run to compare with. Each names the modules the controller must
+# home by itself, and no others: a recovery that also moved healthy modules
+# would still end with module 2 in place.
 QEMU_ONLY = [
-    ("hot-plug", "three-modules", "[2] homing (new or reset since the last placement)"),
+    ("hot-plug", "three-modules", {2}),
 ]
+AUTO_HOME = re.compile(r"^\[(\d+)\] homing \(new or reset since the last placement\)$")
 
 
 def qemu_identity(tmp_path):
@@ -116,11 +120,13 @@ def test_core_scenario_in_qemu_mode(tmp_path, scenario, hardware, expected):
         assert parity["status"] != "differs", parity["differences"]
 
 
-@pytest.mark.parametrize(("scenario", "hardware", "expected"), QEMU_ONLY)
-def test_qemu_only_scenario(tmp_path, scenario, hardware, expected):
+@pytest.mark.parametrize(("scenario", "hardware", "rehomed"), QEMU_ONLY)
+def test_qemu_only_scenario(tmp_path, scenario, hardware, rehomed):
     identity = qemu_identity(tmp_path)
     output = tmp_path / "qemu"
     assert run(scenario, hardware, "qemu", output, identity) == 0
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     assert report["mode"] == "qemu" and report["status"] == "passed"
-    assert expected in (output / "console.log").read_text(encoding="utf-8")
+    console = (output / "console.log").read_text(encoding="utf-8").splitlines()
+    homed = {int(match[1]) for line in console if (match := AUTO_HOME.match(line.strip()))}
+    assert homed == rehomed, f"homed by itself: {sorted(homed)}, expected {sorted(rehomed)}"
