@@ -1,0 +1,33 @@
+schema: 1
+name: A module that loses power is found and placed again without a command
+# A module that is plugged in, or that resets, has no bus address. While
+# nothing moves, the controller sends a discover round every 10 s; a module
+# waiting for an address answers, and the controller places the wall again,
+# pushes back its saved settings and homes it.
+#
+# Every module homes to the firmware's default flap offset, which on these
+# drums is flap 38.98 of the model's own numbering. 'here 5' on module 2 saves
+# an offset that puts its flap 0 five flaps earlier, at 33.98. The module then
+# loses its supply for 500 ms and comes back without an address or settings.
+# It is found with no command sent, and its home lands at 33.98 only if the
+# controller pushed the saved offset back; at 38.98 it did not.
+timeout_s: 60
+steps:
+  - wait_for: selected module
+  - send: 1 home
+  - wait_for: "[1] at flap 0:"
+  - send: 2 home
+  - wait_for: "[2] at flap 0:"
+  - send: 3 home
+  - wait_for: "[3] at flap 0:"
+  - wait_settled:
+  - assert_flap: {module: 2, flap: 39, tolerance_flaps: 0.1}
+  - send: 2 here 5
+  - wait_for: "so this is now flap 5 (saved)"
+  - inject_fault: {module: 2, kind: power_loss, in_ms: 200, duration_ms: 500}
+  - wait_for: a module is waiting for an address
+  - wait_for: 3 modules placed
+  - wait_for: "homing (new or reset since the last placement)"
+  - wait_for: "[2] at flap 0:"
+  - wait_settled:
+  - assert_flap: {module: 2, flap: 34, tolerance_flaps: 0.1}
