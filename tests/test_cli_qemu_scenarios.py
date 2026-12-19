@@ -35,6 +35,14 @@ CORE = [
     ("bus-timeouts-and-recovery", "three-modules", "[1] no reply"),
 ]
 
+# Scenarios that run in QEMU mode alone, and why. The controller finds a
+# hot-plugged module from its console task, which only the real firmware image
+# runs: the cooperative loop native mode builds has no hot-plug check, so there
+# is no native run to compare with.
+QEMU_ONLY = [
+    ("hot-plug", "three-modules", "[2] homing (new or reset since the last placement)"),
+]
+
 
 def qemu_identity(tmp_path):
     fetch_path = Path(os.environ["SFEMU_FLASH_IMAGE"]).with_name("firmware-source.json")
@@ -106,3 +114,13 @@ def test_core_scenario_in_qemu_mode(tmp_path, scenario, hardware, expected):
     if os.environ.get("SFEMU_PARITY_DIR"):
         parity = write_parity(os.environ["SFEMU_PARITY_DIR"], scenario, hardware, output, tmp_path)
         assert parity["status"] != "differs", parity["differences"]
+
+
+@pytest.mark.parametrize(("scenario", "hardware", "expected"), QEMU_ONLY)
+def test_qemu_only_scenario(tmp_path, scenario, hardware, expected):
+    identity = qemu_identity(tmp_path)
+    output = tmp_path / "qemu"
+    assert run(scenario, hardware, "qemu", output, identity) == 0
+    report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+    assert report["mode"] == "qemu" and report["status"] == "passed"
+    assert expected in (output / "console.log").read_text(encoding="utf-8")
