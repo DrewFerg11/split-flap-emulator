@@ -47,12 +47,12 @@ jobs:
       firmware-commit: ${{ steps.firmware.outputs.commit }}
       result: ${{ steps.scenarios.outputs.result }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DrewFerg11/split-flap-emulator
           ref: ${{ inputs.emulator-ref }}
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.firmware-repository }}
           ref: ${{ inputs.firmware-ref }}
