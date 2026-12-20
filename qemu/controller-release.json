@@ -1,25 +1,25 @@
 {
   "repository": "DrewFerg11/split-flap",
-  "tag": "fw/controller/v0.1.0-rc.4",
-  "commit": "f9f86fda2bf86912a62e784a05bb422be35b7cdb",
+  "tag": "fw/controller/v0.1.0-rc.5",
+  "commit": "c0e7bdd3f23a562e72d156ff59779835cb9530f0",
   "chip": "esp32s3",
   "flash_mib": 16,
   "assets": {
     "bootloader": {
-      "name": "split-flap-controller-fw-v0.1.0-rc.4-controller-qemu-bootloader.bin",
+      "name": "split-flap-controller-fw-v0.1.0-rc.5-controller-qemu-bootloader.bin",
       "sha256": "bc046d31a3f9afffe952e2add427e0dc94a16f9344b28a274706bdf5fd8b1036"
     },
     "partitions": {
-      "name": "split-flap-controller-fw-v0.1.0-rc.4-controller-qemu-partitions.bin",
+      "name": "split-flap-controller-fw-v0.1.0-rc.5-controller-qemu-partitions.bin",
       "sha256": "e73dab5317eb4c2392427929503badcc4722458a001322640b11f8b1e3dde52d"
     },
     "app": {
-      "name": "split-flap-controller-fw-v0.1.0-rc.4-controller-qemu.bin",
-      "sha256": "b32704216d3a85f28b5ea9b04c60cbf3725fe26bbc8b8b406b96d38b32f24811"
+      "name": "split-flap-controller-fw-v0.1.0-rc.5-controller-qemu.bin",
+      "sha256": "31e41deb6fd3a8a70567b91c89acdc31afb79e9ea5031b5123ffac760b5edeab"
     },
     "filesystem": {
-      "name": "split-flap-controller-fw-v0.1.0-rc.4-controller-qemu-littlefs.bin",
-      "sha256": "e40c62fdf5790032ad39b55afee94d7a2588ced1b981cda62293e097455ca3ed"
+      "name": "split-flap-controller-fw-v0.1.0-rc.5-controller-qemu-littlefs.bin",
+      "sha256": "8ea7707aac22c5d96a27e67d67e298709ca86389694f6bdf6cd95082abf8fe29"
     }
   }
 }
