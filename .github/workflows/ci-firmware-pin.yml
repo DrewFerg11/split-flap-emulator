@@ -1,0 +1,115 @@
+# Keeps the firmware pin on the newest controller release. Once a day (or by
+# hand, optionally for a given release), tools/repin_firmware.py looks for a
+# controller release newer than the pin that publishes the QEMU build. When
+# there is one it downloads those assets, checks them against the release's
+# SHA256SUMS and rewrites firmware.json and qemu/controller-release.json; the
+# fetch tool then assembles the flash image from the new manifest, and the job
+# opens a pull request. Every check runs on that pull request: the native
+# scenarios and baselines against the new source, the QEMU scenarios and the
+# parity report against the new image. A behaviour change in the firmware shows
+# up there as drift, to be reviewed before the pin moves.
+#
+# A pull request opened with the workflow's own token starts no workflows, so
+# its checks would never run. With a REPIN_TOKEN secret (a fine-grained token
+# or a GitHub App token that can write contents and pull requests) the checks
+# start as usual; without one the pull request says to close and reopen it,
+# which starts them.
+name: CI / Firmware pin
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Controller release to pin (default the newest), for example fw/controller/v0.1.0-rc.8
+        type: string
+        required: false
+
+concurrency:
+  group: firmware-pin
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  repin:
+    name: move the firmware pin
+    # A schedule runs only on the default branch of the repository itself, never in a fork.
+    if: github.repository == 'DrewFerg11/split-flap-emulator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.REPIN_TOKEN || github.token }}
+      - id: repin
+        name: Find a newer controller release and rewrite the pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/repin_firmware.py --github-output "$GITHUB_OUTPUT" ${TAG:+--tag "$TAG"}
+      - name: Assemble the flash image from the new manifest
+        if: steps.repin.outputs.changed == 'true'
+        run: python3 tools/fetch_controller_release.py --out build/controller
+      - name: Open the pull request
+        if: steps.repin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.REPIN_TOKEN || github.token }}
+          HAS_TOKEN: ${{ secrets.REPIN_TOKEN != '' }}
+          TAG: ${{ steps.repin.outputs.tag }}
+          COMMIT: ${{ steps.repin.outputs.commit }}
+          PREVIOUS_TAG: ${{ steps.repin.outputs.previous_tag }}
+          PREVIOUS_COMMIT: ${{ steps.repin.outputs.previous_commit }}
+        run: |
+          set -euo pipefail
+          version="${TAG#fw/controller/}"
+          branch="build/pin-controller-${version}"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "A pull request for $TAG is already open."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add firmware.json qemu/controller-release.json
+          git commit -q -F - <<EOF
+          build: pin controller ${version}
+
+          firmware.json and the QEMU release manifest move from ${PREVIOUS_TAG}
+          to ${TAG} (${COMMIT:0:7}). The controller-qemu assets match the
+          release's SHA256SUMS and assemble into the flash image.
+          EOF
+          git push -q --force origin "$branch"
+          changes=$(gh api "repos/DrewFerg11/split-flap/compare/${PREVIOUS_COMMIT}...${COMMIT}" \
+            --jq '.commits[] | "- " + (.sha[0:7]) + " " + (.commit.message | split("\n")[0])' | tail -n 60)
+          {
+            echo "## What"
+            echo
+            echo "Moves the firmware pin from \`${PREVIOUS_TAG}\` to **\`${TAG}\`** (\`${COMMIT:0:7}\`):"
+            echo "\`firmware.json\` (the source native mode builds) and \`qemu/controller-release.json\`"
+            echo "(the image QEMU mode boots). Each \`controller-qemu\` asset matches the release's"
+            echo "\`SHA256SUMS\`, and the fetch tool assembled the flash image from the new manifest."
+            echo
+            echo "## Review"
+            echo
+            echo "The checks on this pull request run every scenario against the new firmware. A"
+            echo "baseline drift or a parity difference is a behaviour change in the firmware: re-capture"
+            echo "the baseline in this pull request if the change is intended, or fix the firmware if not."
+            echo
+            if [ "$HAS_TOKEN" != "true" ]; then
+              echo "> This pull request was opened with the workflow's own token, which starts no checks."
+              echo "> **Close and reopen it** to run them. A \`REPIN_TOKEN\` secret makes that unnecessary."
+              echo
+            fi
+            echo "## Firmware changes"
+            echo
+            echo "${changes:-No commits between the two releases.}"
+          } > body.md
+          gh pr create --base main --head "$branch" --title "build: pin controller ${version}" --body-file body.md

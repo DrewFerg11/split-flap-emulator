@@ -20,7 +20,7 @@ Read the pages in this order:
 To run the emulator on firmware pull requests, see
 [the reusable workflow](../reusable-workflow.md).
 
-For contributors: [development container](../development.md),
+For contributors: [development container](../development.md), [the firmware pin](../firmware-pin.md),
 [regression baselines](../scenario-baselines.md), the
 [performance baselines](../performance.md), the
 [module model](../module-model.md) and the [QEMU build](../../qemu/README.md).

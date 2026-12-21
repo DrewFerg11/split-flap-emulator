@@ -167,6 +167,7 @@ Workflow `name:` values are grouped by function, so they sort together in the Ac
 | CI / Docs | `ci-docs.yml` | Build the documentation site and check its links | PR, push |
 | CI / Labeler | `ci-labeler.yml` | Conventional Commit title check and labels | PR |
 | CI / Nightly | `ci-nightly.yml` | Soak, fault matrix, firmware head | cron |
+| CI / Firmware pin | `ci-firmware-pin.yml` | Pull request moving the firmware pin to a newer controller release ([firmware pin](firmware-pin.md)) | daily, manual |
 | Security / CodeQL | `security-codeql.yml` | C and Python analysis | PR, weekly |
 | Security / Dependencies | `security-dependencies.yml` | Dependency review | PR |
 | Release | `release.yml` | Gate (released firmware binaries in QEMU mode; needs approval in the `release` environment), then publish the image to GHCR and create the release | tag push |
