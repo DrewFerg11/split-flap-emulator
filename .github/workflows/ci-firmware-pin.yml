@@ -94,12 +94,24 @@ jobs:
           release's SHA256SUMS and assemble into the flash image.
           EOF
           git push -q --force origin "$branch"
-          changes=$(gh api "repos/DrewFerg11/split-flap/compare/${PREVIOUS_COMMIT}...${COMMIT}" \
+          # The commits between the two pins, oldest first. When the new pin is
+          # behind the old one (a deliberate --allow-older run), list the commits
+          # the move drops instead.
+          compare="repos/DrewFerg11/split-flap/compare/${PREVIOUS_COMMIT}...${COMMIT}"
+          direction=$(gh api "$compare" --jq .status)
+          moves="Moves the firmware pin from"
+          heading="Firmware changes"
+          if [ "$direction" = "behind" ]; then
+            compare="repos/DrewFerg11/split-flap/compare/${COMMIT}...${PREVIOUS_COMMIT}"
+            moves="Moves the firmware pin **back** from"
+            heading="Firmware changes this drops (the pin moves back)"
+          fi
+          changes=$(gh api "$compare" \
             --jq '.commits[] | "- " + (.sha[0:7]) + " " + (.commit.message | split("\n")[0])' | tail -n 60)
           {
             echo "## What"
             echo
-            echo "Moves the firmware pin from \`${PREVIOUS_TAG}\` to **\`${TAG}\`** (\`${COMMIT:0:7}\`):"
+            echo "${moves} \`${PREVIOUS_TAG}\` to **\`${TAG}\`** (\`${COMMIT:0:7}\`):"
             echo "\`firmware.json\` (the source native mode builds) and \`qemu/controller-release.json\`"
             echo "(the image QEMU mode boots). Each \`controller-qemu\` asset matches the release's"
             echo "\`SHA256SUMS\`, and the fetch tool assembled the flash image from the new manifest."
@@ -115,7 +127,7 @@ jobs:
               echo "> **Close and reopen it** to run them. A \`REPIN_TOKEN\` secret makes that unnecessary."
               echo
             fi
-            echo "## Firmware changes"
+            echo "## ${heading}"
             echo
             echo "${changes:-No commits between the two releases.}"
           } > body.md
