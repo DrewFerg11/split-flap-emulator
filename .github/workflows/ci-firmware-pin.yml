@@ -25,6 +25,10 @@ on:
         description: Controller release to pin (default the newest), for example fw/controller/v0.1.0-rc.8
         type: string
         required: false
+      allow_older:
+        description: Let the given tag move the pin to an older release
+        type: boolean
+        default: false
 
 concurrency:
   group: firmware-pin
@@ -52,9 +56,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          ALLOW_OLDER: ${{ inputs.allow_older }}
         run: |
           set -euo pipefail
-          python3 tools/repin_firmware.py --github-output "$GITHUB_OUTPUT" ${TAG:+--tag "$TAG"}
+          older=""
+          if [ "$ALLOW_OLDER" = "true" ]; then older="--allow-older"; fi
+          python3 tools/repin_firmware.py --github-output "$GITHUB_OUTPUT" ${TAG:+--tag "$TAG"} $older
       - name: Assemble the flash image from the new manifest
         if: steps.repin.outputs.changed == 'true'
         run: python3 tools/fetch_controller_release.py --out build/controller

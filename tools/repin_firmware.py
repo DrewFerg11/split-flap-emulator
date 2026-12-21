@@ -15,10 +15,19 @@ is newer than the current pin, downloads those four assets, checks each against
 else changes; the pull request the workflow opens runs every check against the
 new pin.
 
-Usage: repin_firmware.py [--tag TAG] [--manifest FILE] [--pin FILE]
-           [--github-output FILE]
+Usage: repin_firmware.py [--tag TAG [--allow-older]] [--manifest FILE]
+           [--pin FILE] [--github-output FILE]
 
-``--tag`` repins to that release instead of the newest one (older or newer).
+``--tag`` repins to that release instead of the newest one. A release older
+than the pin is refused unless ``--allow-older`` says the downgrade is meant.
+The pinned tag itself must still name the pinned commit: a release re-cut under
+the same tag is refused rather than repinned silently.
+
+The token (``GH_TOKEN`` or ``GITHUB_TOKEN``) goes only to the GitHub API, and
+is dropped on any redirect away from it. Release assets are public and are
+downloaded without it. The rewritten pins are checked with the fetch tool's own
+manifest and pin checks before they are written.
+
 ``--github-output`` appends ``changed``, ``tag``, ``commit``, ``previous_tag``
 and ``previous_commit`` for a workflow step.
 
@@ -35,11 +44,15 @@ import json
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fetch_controller_release import ReleaseError, check_pin, load_manifest  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 API = "https://api.github.com"
@@ -116,27 +129,66 @@ def repinned(manifest: dict, pin: dict, tag: str, commit: str, assets: dict) -> 
     return new_manifest, new_pin
 
 
+class _KeepTokenAtHome(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but drop the token when one leaves the original host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            if urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+                new.remove_header("Authorization")
+        return new
+
+
+_OPENER = urllib.request.build_opener(_KeepTokenAtHome)
+
+
 def _request(url: str, token: str | None, accept: str = "application/vnd.github+json") -> bytes:
     headers = {"Accept": accept, "User-Agent": "split-flap-emulator-repin"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
-            return r.read()
+        with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=120) as response:
+            return response.read()
     except (urllib.error.URLError, TimeoutError) as error:
         raise RepinError(f"cannot fetch {url}: {error}") from error
 
 
 def github(token: str | None) -> tuple[Callable[[str], object], Callable[[str], bytes]]:
-    """A JSON getter for the REST API and a downloader for release assets."""
+    """A JSON getter for the REST API and a downloader for release assets.
+
+    Only the API gets the token. Release assets are public, and their URLs name
+    whatever host the release object says, so they are fetched without it.
+    """
 
     def api(path: str) -> object:
         return json.loads(_request(f"{API}{path}", token))
 
     def fetch(url: str) -> bytes:
-        return _request(url, token, accept="application/octet-stream")
+        return _request(url, None, accept="application/octet-stream")
 
     return api, fetch
+
+
+def _write_checked(manifest_path: Path, pin_path: Path, manifest: dict, pin: dict) -> None:
+    """Write both pins, but only once the fetch tool's own checks accept them."""
+    manifest_text = json.dumps(manifest, indent=2) + "\n"
+    pin_text = json.dumps(pin, indent=2) + "\n"
+    with tempfile.TemporaryDirectory() as scratch:
+        staged_manifest = Path(scratch) / "controller-release.json"
+        staged_pin = Path(scratch) / "firmware.json"
+        staged_manifest.write_text(manifest_text, encoding="utf-8")
+        staged_pin.write_text(pin_text, encoding="utf-8")
+        try:
+            check_pin(load_manifest(staged_manifest), staged_pin)
+        except ReleaseError as error:
+            raise RepinError(f"the new pin would not load: {error}") from error
+    manifest_path.write_text(manifest_text, encoding="utf-8")
+    pin_path.write_text(pin_text, encoding="utf-8")
+
+
+def _commit(api: Callable[[str], object], repository: str, tag: str) -> str:
+    return api(f"/repos/{repository}/commits/{urllib.parse.quote(tag, safe='')}")["sha"]
 
 
 def repin(
@@ -145,6 +197,7 @@ def repin(
     api: Callable[[str], object],
     fetch: Callable[[str], bytes],
     tag: str | None = None,
+    allow_older: bool = False,
 ) -> dict:
     """Move the pin when a newer (or the requested) release exists; return what happened."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -156,8 +209,24 @@ def repin(
     release = choose(releases, tag)
     chosen = release["tag_name"]
     current = version_key(manifest["tag"])
-    if chosen == manifest["tag"] or (tag is None and current and version_key(chosen) <= current):
-        return {"changed": False, "tag": manifest["tag"], "commit": manifest["commit"], **previous}
+    unchanged = {"changed": False, "tag": manifest["tag"], "commit": manifest["commit"], **previous}
+    if chosen == manifest["tag"]:
+        # The pinned release itself: its tag must still name the pinned commit.
+        now = _commit(api, repository, chosen)
+        if now != manifest["commit"]:
+            raise RepinError(
+                f"{chosen} now names {now}, but the pin recorded {manifest['commit']}: "
+                "the release was re-cut under the same tag; check it before pinning it again"
+            )
+        return unchanged
+    if current and version_key(chosen) < current:
+        if tag is None:
+            return unchanged
+        if not allow_older:
+            raise RepinError(
+                f"{chosen} is older than the pinned {manifest['tag']}; "
+                "pass --allow-older to move the pin back on purpose"
+            )
 
     urls = {asset["name"]: asset["browser_download_url"] for asset in release["assets"]}
     sums = parse_sums(fetch(urls[SUMS]).decode("utf-8", errors="replace"))
@@ -170,17 +239,18 @@ def repin(
             raise RepinError(f"{chosen}: {name} has SHA-256 {digest}, {SUMS} says {sums[name]}")
         assets[role] = {"name": name, "sha256": digest}
 
-    quoted = urllib.parse.quote(chosen, safe="")
-    commit = api(f"/repos/{repository}/commits/{quoted}")["sha"]
+    commit = _commit(api, repository, chosen)
     new_manifest, new_pin = repinned(manifest, pin, chosen, commit, assets)
-    manifest_path.write_text(json.dumps(new_manifest, indent=2) + "\n", encoding="utf-8")
-    pin_path.write_text(json.dumps(new_pin, indent=2) + "\n", encoding="utf-8")
+    _write_checked(manifest_path, pin_path, new_manifest, new_pin)
     return {"changed": True, "tag": chosen, "commit": commit, **previous}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tag", help="repin to this controller release instead of the newest")
+    parser.add_argument(
+        "--allow-older", action="store_true", help="let --tag move the pin to an older release"
+    )
     parser.add_argument(
         "--manifest", type=Path, default=REPO_ROOT / "qemu" / "controller-release.json"
     )
@@ -189,7 +259,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     try:
-        result = repin(args.manifest, args.pin, *github(token), tag=args.tag)
+        result = repin(
+            args.manifest, args.pin, *github(token), tag=args.tag, allow_older=args.allow_older
+        )
     except (RepinError, KeyError, ValueError) as error:
         print(f"repin_firmware: {error}", file=sys.stderr)
         return 2

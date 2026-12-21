@@ -16,16 +16,16 @@ repin_firmware = importlib.util.module_from_spec(spec)
 sys.modules["repin_firmware"] = repin_firmware
 spec.loader.exec_module(repin_firmware)
 
-COMMITS = {"fw/controller/v0.1.0-rc.7": "7" * 40, "fw/controller/v0.1.0-rc.8": "8" * 40}
+COMMITS = {f"fw/controller/v0.1.0-rc.{n}": str(n) * 40 for n in (6, 7, 8)}
 
 
 def payload(name):
     return f"contents of {name}".encode()
 
 
-def release(tag, *, draft=False, qemu=True, sums=True, tamper=None):
+def release(tag, *, draft=False, qemu=True, sums=True, tamper=None, prefix=None):
     version = tag.split("/v", 1)[1]
-    prefix = f"split-flap-controller-fw-v{version}"
+    prefix = prefix or f"split-flap-controller-fw-v{version}"
     names = [f"{prefix}-controller.bin", f"{prefix}-controller.elf"]
     if qemu:
         names += [prefix + ending for ending in repin_firmware.ROLES.values()]
@@ -145,3 +145,58 @@ def test_an_asset_that_disagrees_with_its_checksum_is_refused(pins):
 def test_checksum_files_parse_with_and_without_the_binary_marker():
     sums = repin_firmware.parse_sums(f"{'a' * 64}  one.bin\n{'b' * 64} *two.bin\nnot a line\n")
     assert sums == {"one.bin": "a" * 64, "two.bin": "b" * 64}
+
+
+def test_the_token_goes_to_the_api_and_never_to_asset_downloads(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        repin_firmware,
+        "_request",
+        lambda url, token, accept=None: sent.append((url, token)) or b"[]",
+    )
+    api, fetch = repin_firmware.github("secret")
+    api("/repos/DrewFerg11/split-flap/releases")
+    fetch("https://example.invalid/asset.bin")
+    assert sent == [
+        ("https://api.github.com/repos/DrewFerg11/split-flap/releases", "secret"),
+        ("https://example.invalid/asset.bin", None),
+    ]
+
+
+def test_a_redirect_to_another_host_drops_the_token():
+    handler = repin_firmware._KeepTokenAtHome()
+    request = repin_firmware.urllib.request.Request(
+        "https://api.github.com/x", headers={"Authorization": "Bearer secret"}
+    )
+    away = handler.redirect_request(request, None, 302, "Found", {}, "https://cdn.example/x")
+    home = handler.redirect_request(request, None, 302, "Found", {}, "https://api.github.com/y")
+    assert not away.has_header("Authorization")
+    assert home.get_header("Authorization") == "Bearer secret"
+
+
+def test_a_release_recut_under_the_pinned_tag_is_refused(pins, monkeypatch):
+    manifest, pin = pins
+    api, fetch = fake_github([release("fw/controller/v0.1.0-rc.7")])
+    monkeypatch.setitem(COMMITS, "fw/controller/v0.1.0-rc.7", "a" * 40)
+    with pytest.raises(repin_firmware.RepinError, match="re-cut"):
+        repin_firmware.repin(manifest, pin, api, fetch)
+
+
+def test_an_older_release_needs_allow_older(pins):
+    manifest, pin = pins
+    releases = [release("fw/controller/v0.1.0-rc.6"), release("fw/controller/v0.1.0-rc.7")]
+    tag = "fw/controller/v0.1.0-rc.6"
+    with pytest.raises(repin_firmware.RepinError, match="--allow-older"):
+        repin_firmware.repin(manifest, pin, *fake_github(releases), tag=tag)
+    result = repin_firmware.repin(manifest, pin, *fake_github(releases), tag=tag, allow_older=True)
+    assert result["changed"] is True
+    assert json.loads(pin.read_text())["ref"] == tag
+
+
+def test_a_pin_the_fetch_tool_would_refuse_is_never_written(pins):
+    manifest, pin = pins
+    before = manifest.read_text(), pin.read_text()
+    bad = release("fw/controller/v0.1.0-rc.8", prefix="not:a:plain:name")
+    with pytest.raises(repin_firmware.RepinError, match="would not load"):
+        repin_firmware.repin(manifest, pin, *fake_github([bad]))
+    assert (manifest.read_text(), pin.read_text()) == before

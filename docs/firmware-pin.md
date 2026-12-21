@@ -34,7 +34,13 @@ in the same pull request when the change is intended
 ([scenario baselines](scenario-baselines.md)), or fix the firmware when it is not.
 
 Run by hand, the workflow takes an optional `tag` to pin a given release instead of
-the newest, older ones included. The tool runs locally the same way:
+the newest. A release older than the pin is refused unless the run's `allow_older`
+box is ticked (`--allow-older`), so a typo cannot move the pin backwards. The pinned
+tag must also still name the pinned commit: a release re-cut under the same tag is
+refused, to be checked before it is pinned again. The tool checks the new pin with
+the fetch tool's own manifest and pin checks before it writes anything, and sends
+its token only to the GitHub API, never to an asset download or across a redirect
+to another host. It runs locally the same way:
 
 ```sh
 GH_TOKEN=$(gh auth token) python3 tools/repin_firmware.py            # the newest release
