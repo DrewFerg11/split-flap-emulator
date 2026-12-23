@@ -64,9 +64,13 @@ contributors or by the agents themselves.
 
 ## Writing style
 
-Describe what the code is and why it is designed that way. Do not describe the
-design by comparison with other projects, and do not name individuals taken
-from chats or forums in commits, pull requests, issues or documentation.
+Explain the design on its own terms: what the code does and why it is designed
+that way, backed by our own measurements and tests.
+
+Give credit where it is due. If something builds on another project's work, say
+so with a link next to the code that uses it, and check that its licence allows
+the use. [core/tests/vendor/README.md](core/tests/vendor/README.md) is an
+example. Ask people before quoting or naming them from a chat or forum.
 
 ## Issue templates
 
