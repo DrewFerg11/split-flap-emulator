@@ -8,11 +8,11 @@ updates:
     commit-message:
       prefix: "ci"
     groups:
-      # The init, autobuild and analyze steps of one CodeQL workflow must run
-      # the same action version, so they are bumped in a single pull request.
-      codeql-action:
-        patterns:
-          - "github/codeql-action/*"
+      # One pull request for all action updates. This also keeps the init,
+      # autobuild and analyze steps of the CodeQL workflow, which must run the
+      # same action version, together.
+      github-actions:
+        patterns: ["*"]
 
   # Python package and dev-tool dependencies from pyproject.toml.
   - package-ecosystem: "pip"
@@ -21,6 +21,9 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "build"
+    groups:
+      python:
+        patterns: ["*"]
 
   # Dockerfiles (Dockerfile.dev now; base images of later phases too).
   - package-ecosystem: "docker"
@@ -29,3 +32,6 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "build"
+    groups:
+      docker:
+        patterns: ["*"]
